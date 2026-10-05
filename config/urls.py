@@ -106,6 +106,10 @@ if settings.INTELLIGENCE_ENABLED:
         ),
     ]
 
+# Ads module — mounted only when ADS_ENABLED is set.
+if settings.ADS_ENABLED:
+    urlpatterns += [path("workspace/<uuid:workspace_id>/ads/", include("apps.ads.urls"))]
+
 # ---------------------------------------------------------------------------
 # User-uploaded media.
 #

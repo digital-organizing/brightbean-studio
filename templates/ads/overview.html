@@ -1,0 +1,215 @@
+{% extends "base.html" %}
+{% load ads_extras humanize %}
+
+{% block title %}Ads — {{ account.name }} — Brightbean{% endblock %}
+
+{% block extra_head %}
+<style>
+    .ad-card { background: #fff; border: 1px solid var(--border); border-radius: var(--radius-xl); }
+    .ad-pill-group { display: inline-flex; align-items: center; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-full); padding: 3px; }
+    .ad-pill-group > a { padding: 5px 14px; font-size: 0.8125rem; font-weight: 600; border-radius: var(--radius-full); color: var(--text-tertiary); text-decoration: none; white-space: nowrap; }
+    .ad-pill-group > a.active { background: #fff; color: var(--neutral-900); box-shadow: var(--shadow-xs); }
+    .ad-kpis { display: flex; flex-wrap: wrap; gap: 16px; }
+    .ad-kpi { flex: 1 1 165px; min-width: 150px; padding: 16px; }
+    .ad-kpi-label { font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); }
+    .ad-kpi-value { margin-top: 10px; font-size: 1.6rem; font-weight: 700; letter-spacing: -0.02em; color: var(--text-primary); line-height: 1; font-variant-numeric: tabular-nums; }
+    .ad-table-wrap { overflow-x: auto; }
+    .ad-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
+    .ad-table th { padding: 10px 12px; text-align: right; font-weight: 600; color: var(--text-tertiary); font-size: 0.6875rem; text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; }
+    .ad-table th.first, .ad-table td.first { text-align: left; }
+    .ad-table td { padding: 10px 12px; text-align: right; font-family: var(--font-mono); white-space: nowrap; color: var(--text-secondary); }
+    .ad-table td.first { font-family: inherit; color: var(--text-primary); white-space: normal; min-width: 240px; overflow-wrap: anywhere; }
+    .ad-table tbody tr { border-top: 1px solid var(--neutral-100); }
+    .ad-table tr.ad-campaign { cursor: pointer; }
+    .ad-table tr.ad-campaign:hover { background: var(--surface-1); }
+    .ad-table tr.ad-campaign td.spend { color: var(--text-primary); font-weight: 700; }
+    .ad-table tr.ad-adset td { background: var(--surface-1); font-size: 0.75rem; }
+    .ad-table tr.ad-adset td.first { padding-left: 38px; color: var(--text-secondary); }
+    .ad-state { display: inline-block; margin-left: 8px; padding: 2px 7px; border-radius: var(--radius-full); font-size: 0.625rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; color: var(--text-tertiary); background: var(--surface-2); }
+    .ad-state.delivering { color: var(--success-700); background: var(--success-50); }
+    .ad-meta { margin-top: 3px; font-size: 0.6875rem; color: var(--text-tertiary); }
+    .ad-caret { display: inline-block; width: 14px; color: var(--text-tertiary); transition: transform var(--dur-base) ease; }
+    .ad-caret.open { transform: rotate(90deg); }
+</style>
+{% endblock %}
+
+{% block content %}
+<div style="padding: 22px 24px 40px; display: flex; flex-direction: column; flex: 1;">
+    <div style="display: flex; flex-direction: column; gap: 16px; margin-bottom: 22px;">
+        <div>
+            <h1 style="font-size: 1.5rem; font-weight: 600; color: var(--neutral-900); letter-spacing: -0.01em;">Ads</h1>
+            <p style="font-size: 0.8125rem; color: var(--text-tertiary); margin-top: 2px;">
+                {{ account.name }} · {{ account.connection.get_platform_display }} ·
+                {% if account.last_synced_at %}synced {{ account.last_synced_at|naturaltime }}{% else %}not synced yet{% endif %}
+            </p>
+        </div>
+
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--neutral-100);">
+            {% if accounts|length > 1 %}
+            <div class="ad-pill-group" style="flex-wrap: wrap;">
+                {% for a in accounts %}
+                <a href="?account={{ a.id }}&range={{ days }}" class="{% if a.id == account.id %}active{% endif %}">{{ a.name|default:a.platform_account_id }}</a>
+                {% endfor %}
+            </div>
+            {% else %}<span></span>{% endif %}
+            <div class="ad-pill-group">
+                {% for choice in range_choices %}
+                <a href="?account={{ account.id }}&range={{ choice }}" class="{% if choice == days %}active{% endif %}">{% if choice == 365 %}1 year{% else %}{{ choice }} days{% endif %}</a>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+
+    {% if connection_broken or account.last_sync_error %}
+    <div class="ad-card" style="padding: 14px 18px; margin-bottom: 16px; background: var(--warning-50); border-color: var(--warning-500);">
+        <div style="font-weight: 700; color: var(--warning-700);">
+            {% if connection_broken %}The connection to {{ account.connection.get_platform_display }} is broken{% else %}The last sync failed{% endif %}
+        </div>
+        <div style="font-size: 0.8125rem; color: var(--text-secondary); margin-top: 2px;">
+            The numbers below are from the last successful sync.
+            {% if connection_broken %}{{ account.connection.last_error }}{% else %}{{ account.last_sync_error }}{% endif %}
+        </div>
+    </div>
+    {% endif %}
+
+    <div style="display: flex; flex-direction: column; gap: 20px;">
+        <div class="ad-kpis">
+            <div class="ad-card ad-kpi">
+                <div class="ad-kpi-label">Spend</div>
+                <div class="ad-kpi-value">{{ report.totals.spend|money:account.currency }}</div>
+            </div>
+            <div class="ad-card ad-kpi">
+                <div class="ad-kpi-label">Impressions</div>
+                <div class="ad-kpi-value">{{ report.totals.impressions|intcomma }}</div>
+            </div>
+            <div class="ad-card ad-kpi">
+                <div class="ad-kpi-label">Link clicks</div>
+                <div class="ad-kpi-value">{{ report.totals.link_clicks|intcomma }}</div>
+            </div>
+            <div class="ad-card ad-kpi">
+                <div class="ad-kpi-label">Link click rate</div>
+                <div class="ad-kpi-value">{% if report.totals.ctr is None %}–{% else %}{{ report.totals.ctr|floatformat:2 }}%{% endif %}</div>
+            </div>
+            <div class="ad-card ad-kpi">
+                <div class="ad-kpi-label">Cost per link click</div>
+                <div class="ad-kpi-value">{{ report.totals.cpc|money:account.currency }}</div>
+            </div>
+        </div>
+
+        <div class="ad-card" style="padding: 20px;">
+            <div style="font-size: 0.8125rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 14px;">
+                Daily spend in {{ account.currency }} · {{ report.since|date:"M j" }} to {{ report.until|date:"M j, Y" }}
+            </div>
+            <div style="position: relative; width: 100%; height: 240px; overflow: hidden;">
+                <canvas id="ads-spend-chart"
+                        data-series="{{ chart_series_json }}"
+                        data-labels="{{ chart_labels_json }}"
+                        data-currency="{{ account.currency }}"
+                        style="position: absolute; inset: 0;"></canvas>
+            </div>
+        </div>
+
+        <div class="ad-card">
+            <div style="padding: 16px 20px; border-bottom: 1px solid var(--neutral-100);">
+                <h3 style="font-size: 0.9375rem; font-weight: 600; color: var(--text-primary);">Campaigns with delivery in this period</h3>
+            </div>
+            {% if report.campaigns %}
+            <div class="ad-table-wrap">
+                <table class="ad-table">
+                    <thead>
+                        <tr>
+                            <th class="first">Campaign</th>
+                            <th>Budget</th>
+                            <th>Spend</th>
+                            <th>Impressions</th>
+                            <th>Link clicks</th>
+                            <th>Click rate</th>
+                            <th>Cost / click</th>
+                        </tr>
+                    </thead>
+                    {% for c in report.campaigns %}
+                    <tbody x-data="{ open: false }">
+                        <tr class="ad-campaign" @click="open = !open">
+                            <td class="first">
+                                <span class="ad-caret" :class="open ? 'open' : ''">›</span>{{ c.name }}
+                                <span class="ad-state {{ c.state }}">{{ c.state }}</span>
+                                <div class="ad-meta" style="padding-left: 14px;">
+                                    {% if c.start %}{{ c.start|date:"M j, Y" }}{% if c.stop %} to {{ c.stop|date:"M j, Y" }}{% else %}, no end date{% endif %} · {% endif %}{{ c.adsets|length }} ad set{{ c.adsets|length|pluralize }}
+                                </div>
+                            </td>
+                            <td>{% if c.budget is None %}on ad sets{% else %}{{ c.budget|money:account.currency }} / {{ c.budget_period }}{% endif %}</td>
+                            <td class="spend">{{ c.totals.spend|money:account.currency }}</td>
+                            <td>{{ c.totals.impressions|intcomma }}</td>
+                            <td>{{ c.totals.link_clicks|intcomma }}</td>
+                            <td>{% if c.totals.ctr is None %}–{% else %}{{ c.totals.ctr|floatformat:2 }}%{% endif %}</td>
+                            <td>{{ c.totals.cpc|money:account.currency }}</td>
+                        </tr>
+                        {% for s in c.adsets %}
+                        <tr class="ad-adset" x-show="open" x-cloak>
+                            <td class="first">{{ s.name }}</td>
+                            <td></td>
+                            <td>{{ s.totals.spend|money:account.currency }}</td>
+                            <td>{{ s.totals.impressions|intcomma }}</td>
+                            <td>{{ s.totals.link_clicks|intcomma }}</td>
+                            <td>{% if s.totals.ctr is None %}–{% else %}{{ s.totals.ctr|floatformat:2 }}%{% endif %}</td>
+                            <td>{{ s.totals.cpc|money:account.currency }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    {% endfor %}
+                </table>
+            </div>
+            {% else %}
+            <p style="padding: 28px 20px; font-size: 0.875rem; color: var(--text-secondary);">
+                No delivery between {{ report.since|date:"M j" }} and {{ report.until|date:"M j, Y" }}. Try a longer period.
+            </p>
+            {% endif %}
+        </div>
+    </div>
+
+    <script nonce="{{ request.csp_nonce }}">
+        /* Chart.js is loaded by base.html after this block, so wait for the page. */
+        document.addEventListener('DOMContentLoaded', function () {
+            var canvas = document.getElementById('ads-spend-chart');
+            if (!canvas || typeof Chart === 'undefined') return;
+            var series, labels;
+            try {
+                series = JSON.parse(canvas.dataset.series || '[]');
+                labels = JSON.parse(canvas.dataset.labels || '[]');
+            } catch (e) { return; }
+            var currency = canvas.dataset.currency || '';
+            function amount(value) {
+                return (currency + ' ' + Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })).trim();
+            }
+            new Chart(canvas.getContext('2d'), {
+                type: 'bar',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        data: series,
+                        backgroundColor: '#F97316',
+                        borderRadius: 3,
+                        maxBarThickness: 28,
+                    }],
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            mode: 'index',
+                            intersect: false,
+                            callbacks: { label: function (item) { return amount(item.parsed.y); } },
+                        },
+                    },
+                    scales: {
+                        x: { grid: { display: false }, ticks: { maxTicksLimit: 8, color: '#78716C' } },
+                        y: { beginAtZero: true, grid: { color: '#F5F5F4' }, ticks: { color: '#78716C' } },
+                    },
+                },
+            });
+        });
+    </script>
+</div>
+{% endblock %}

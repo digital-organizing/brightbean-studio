@@ -76,6 +76,7 @@ LOCAL_APPS = [
     "apps.mcp",
     "apps.oauth_server",
     "apps.analytics",
+    "apps.ads",
     "theme",
 ]
 
@@ -115,6 +116,7 @@ TEMPLATES = [
                 "apps.common.context_processors.sidebar_context",
                 "apps.onboarding.context_processors.onboarding_checklist",
                 "apps.intelligence.context_processors.intelligence_flag",
+                "apps.ads.context_processors.ads_flag",
             ],
         },
     },
@@ -634,6 +636,13 @@ OAUTH2_PROVIDER = {
     "ALLOWED_REDIRECT_URI_SCHEMES": ["https"],
 }
 
+
+# ---------------------------------------------------------------------------
+# Ads module
+# ---------------------------------------------------------------------------
+# Off by default: without it there is no sidebar entry and no /ads/ URL. The
+# app stays installed either way so migrations are the same on every deployment.
+ADS_ENABLED = env.bool("ADS_ENABLED", default=False)
 
 # ---------------------------------------------------------------------------
 # Intelligence integration (optional hosted SaaS)

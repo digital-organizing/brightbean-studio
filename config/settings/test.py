@@ -24,6 +24,9 @@ EMAIL_DAILY_SEND_LIMIT = -1
 EMAIL_RECIPIENT_HOURLY_LIMIT = -1
 EMAIL_RECIPIENT_DAILY_LIMIT = -1
 
+# The ads URLs are only mounted when the flag is set.
+ADS_ENABLED = True
+
 # Disable CSP in tests
 CSP_REPORT_ONLY = True
 

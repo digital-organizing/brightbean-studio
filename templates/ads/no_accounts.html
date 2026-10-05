@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+
+{% block title %}Ads — {{ workspace.name }} — Brightbean{% endblock %}
+
+{% block content %}
+<div style="padding: 22px 24px 40px; display: flex; flex-direction: column; flex: 1;">
+    <div style="margin-bottom: 22px; padding-bottom: 16px; border-bottom: 1px solid var(--neutral-100);">
+        <h1 style="font-size: 1.5rem; font-weight: 600; color: var(--neutral-900); letter-spacing: -0.01em;">Ads</h1>
+        <p style="font-size: 0.8125rem; color: var(--text-tertiary); margin-top: 2px;">Spend and delivery across your ad accounts.</p>
+    </div>
+
+    <div style="flex: 1; display: flex; align-items: center; justify-content: center; padding: 40px;">
+        <div style="text-align: center; max-width: 460px;">
+            <div style="width: 72px; height: 72px; border-radius: var(--radius-2xl); background: var(--primary-soft); margin: 0 auto 20px; display: flex; align-items: center; justify-content: center;">
+                <svg width="32" height="32" fill="none" stroke="var(--primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M3 11l18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 11-5.8-1.6"/></svg>
+            </div>
+            <h2 style="font-family: var(--font-display); font-size: 1.5rem; font-weight: 700; color: var(--text-primary); margin-bottom: 8px;">No ad account assigned</h2>
+            <p style="font-size: 0.9375rem; color: var(--text-secondary); line-height: 1.6;">
+                This workspace has no ad account yet. An administrator assigns one from the server:
+            </p>
+            <pre style="margin-top: 14px; padding: 12px 14px; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-md); font-family: var(--font-mono); font-size: 0.75rem; text-align: left; white-space: pre-wrap; word-break: break-all; color: var(--text-secondary);">python manage.py diagnose_meta_ads --save --assign &lt;ad-account-id&gt;={{ workspace.id }}</pre>
+        </div>
+    </div>
+</div>
+{% endblock %}

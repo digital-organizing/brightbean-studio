@@ -89,11 +89,12 @@ class TestBackfillViewAnalyticsMigration:
 
     def test_reverse_drops_view_analytics_from_backfilled_keys(self, workspace):
         # A key that's exactly "full-scope catalog + view_analytics" matches
-        # the reverse predicate.
+        # the reverse predicate. Built from the migration's frozen catalog, not
+        # the live PERMISSION_KEYS, which has grown since (view_ads).
         key = _make_key(
             workspace,
             name="backfilled",
-            permissions=sorted(set(PERMISSION_KEYS)),
+            permissions=sorted(migration_module._PRE_ANALYTICS_FULL_SCOPE | {"view_analytics"}),
         )
 
         migration_module.remove_view_analytics_from_backfilled_keys(_StubApps(), None)
