@@ -1,0 +1,319 @@
+{% extends "base.html" %}
+{% load static ads_extras %}
+
+{% block title %}{{ plan.name }} — Ad plans — Brightbean{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'js/vendor/tabulator.min.css' %}">
+<style>
+    /* Plan page. Spacing steps: 4 / 8 / 12 / 16 / 24. The grid leads, directly
+       under the title and toolbar; the plan's figures, the chart and the
+       keyboard notes follow below it. */
+    .ap-page { display: flex; flex-direction: column; flex: 1; min-width: 0; padding: 20px 24px 32px; }
+    .ap-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
+    .ap-back { display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; color: var(--text-tertiary); text-decoration: none; }
+    .ap-back:hover { color: var(--text-primary); }
+    .ap-title { margin-top: 4px; font-size: 1.5rem; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; color: var(--neutral-900); overflow-wrap: anywhere; text-wrap: balance; }
+    .ap-sub { margin-top: 4px; font-size: 0.8125rem; color: var(--text-tertiary); }
+    .ap-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    .ap-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; font-size: 0.8125rem; font-weight: 600; line-height: 1.2; color: var(--text-primary); background: #fff; border: 1px solid var(--border); border-radius: var(--radius-md); cursor: pointer; white-space: nowrap; }
+    .ap-btn:hover { background: var(--surface-1); border-color: var(--border-hover, var(--neutral-300)); }
+    .ap-btn:active { background: var(--surface-2); }
+    .ap-btn-small { padding: 4px 10px 4px 6px; font-size: 0.75rem; gap: 2px; }
+    .ap-iconbtn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; color: var(--text-tertiary); background: none; border: 0; border-radius: var(--radius-md); cursor: pointer; }
+    .ap-iconbtn:hover { color: var(--text-primary); background: var(--surface-2); }
+    .ap-icon { display: inline-flex; }
+    .ap-page :is(.ap-btn, .ap-iconbtn, summary):focus-visible, .ap-menu :is(.ap-btn, .ap-menu-item):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+    .ap-page ::selection { background: color-mix(in srgb, var(--primary) 22%, #fff); }
+
+    /* Overview: the plan's figures beside its spend chart. With the chart
+       put away, the figures lie flat in one strip. */
+    .ap-overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 16px; }
+    @media (min-width: 900px) {
+        .ap-overview:has(.ap-chart[open]) { grid-template-columns: 19rem minmax(0, 1fr); align-items: stretch; }
+        .ap-overview:has(.ap-chart[open]) .ap-summary { flex-direction: column; flex-wrap: nowrap; }
+        /* Beside the chart the figures read as a short ledger: label left, amount right. */
+        .ap-overview:has(.ap-chart[open]) .ap-summary > div { flex: 1 1 auto; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 8px 16px; border-left: 0; border-top: 1px solid var(--neutral-100); }
+        .ap-overview:has(.ap-chart[open]) .ap-summary > div:first-child { border-top: 0; }
+        .ap-overview:has(.ap-chart[open]) .ap-summary dd { margin: 0; font-size: 0.9375rem; }
+    }
+    .ap-summary { display: flex; flex-wrap: wrap; margin: 0; background: #fff; border: 1px solid var(--border); border-radius: var(--radius-xl); }
+    .ap-summary > div { flex: 1 1 150px; min-width: 0; padding: 12px 16px; border-left: 1px solid var(--neutral-100); }
+    .ap-summary > div:first-child { border-left: 0; }
+    .ap-summary dt { font-size: 0.75rem; font-weight: 500; color: var(--text-secondary); }
+    .ap-summary dd { margin: 4px 0 0; font-size: 1.0625rem; font-weight: 600; color: var(--text-primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .ap-summary dd.over { color: var(--error-700); }
+
+    /* Chart: supporting, can be put away. */
+    .ap-chart { min-width: 0; background: #fff; border: 1px solid var(--border); border-radius: var(--radius-xl); }
+    .ap-chart > summary { display: flex; align-items: baseline; gap: 12px; padding: 12px 16px; cursor: pointer; list-style: none; border-radius: var(--radius-xl); }
+    .ap-chart > summary::-webkit-details-marker { display: none; }
+    .ap-chart > summary::before { content: ""; align-self: center; width: 0; height: 0; border-style: solid; border-width: 5px 0 5px 6px; border-color: transparent transparent transparent var(--text-tertiary); transition: transform 150ms ease-out; }
+    .ap-chart[open] > summary::before { transform: rotate(90deg); }
+    .ap-chart h2 { font-size: 0.875rem; font-weight: 600; color: var(--text-primary); }
+    .ap-chart-sub { font-size: 0.75rem; color: var(--text-tertiary); }
+    .ap-chart-body { padding: 0 16px 16px; }
+    .ap-chart-plot { position: relative; height: 150px; margin-top: 8px; }
+    .ap-chart-empty, .ap-chart-note { max-width: 70ch; font-size: 0.8125rem; color: var(--text-secondary); }
+    .ap-chart-note { margin-top: 8px; }
+    .ap-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.75rem; color: var(--text-secondary); }
+    .ap-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+    .ap-legend-swatch { width: 12px; height: 12px; border-radius: 3px; background: var(--hue); flex-shrink: 0; }
+    .ap-legend-swatch.hatched { background: repeating-linear-gradient(135deg, var(--hue) 0 1.5px, color-mix(in srgb, var(--hue) 16%, #fff) 1.5px 5px); }
+    .ap-legend-swatch.line { height: 2px; width: 16px; border-radius: 0; }
+
+    /* Grid toolbar */
+    .ap-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+    .ap-views { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .ap-history { display: inline-flex; gap: 2px; margin-left: 4px; }
+    .ap-iconbtn:disabled { color: var(--neutral-300, #d6d3d1); cursor: default; background: none; }
+    .ap-btn:disabled { opacity: 0.55; cursor: default; }
+    .ap-status { font-size: 0.75rem; color: var(--text-secondary); white-space: nowrap; }
+    .ap-status::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--success-500, #22c55e); vertical-align: 1px; }
+    .ap-status[data-state="saving"]::before { background: var(--neutral-400, #a8a29e); }
+    .ap-status[data-state="failed"] { color: var(--error-700); font-weight: 600; }
+    .ap-status[data-state="failed"]::before { background: var(--error-500, #ef4444); }
+    .ap-status:empty { display: none; }
+    .ap-btn-label { font-weight: 500; color: var(--text-secondary); }
+    .ap-hint { max-width: 100ch; margin-top: 12px; font-size: 0.75rem; line-height: 1.6; color: var(--text-secondary); }
+    .ap-hint kbd { padding: 1px 5px; font: inherit; font-size: 0.6875rem; font-weight: 600; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--border); border-radius: 4px; white-space: nowrap; }
+
+    /* Grid */
+    .ap-grid-wrap { background: #fff; border: 1px solid var(--border); border-radius: var(--radius-xl); overflow: hidden; }
+    #ads-plan-grid { border: 0; background: #fff; font-family: inherit; font-size: 0.8125rem; color: var(--text-primary); }
+    #ads-plan-grid .tabulator-header { background: #fff; border-bottom: 1px solid var(--border); color: var(--text-secondary); }
+    #ads-plan-grid .tabulator-col, #ads-plan-grid .tabulator-header .tabulator-frozen { background: #fff; border-right-color: var(--neutral-100); }
+    #ads-plan-grid .tabulator-col-title { font-size: 0.6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); }
+    #ads-plan-grid .tabulator-col-group > .tabulator-col-content .tabulator-col-title { color: var(--text-tertiary); letter-spacing: 0.08em; }
+    #ads-plan-grid .tabulator-col-group-cols { border-top-color: var(--neutral-100); }
+    #ads-plan-grid .tabulator-row { min-height: 34px; background: #fff; border-bottom: 1px solid var(--neutral-100); color: var(--text-primary); }
+    #ads-plan-grid .tabulator-row.tabulator-selectable:hover { background: var(--surface-1); }
+    /* Cells are plain blocks, not flex boxes: only then does clipped text end in an ellipsis. One 20px line plus the padding is the row's height, so text sits in the middle. */
+    #ads-plan-grid .tabulator-cell { padding: 7px 8px; line-height: 20px; border-right: 1px solid var(--neutral-100); }
+    #ads-plan-grid .tabulator-cell.tabulator-editing { padding: 0; }
+    #ads-plan-grid .tabulator-cell .ap-date-edit { width: 100%; height: 100%; padding: 4px 8px; box-sizing: border-box; font: inherit; color: var(--text-primary); background: transparent; border: 0; outline: 0; }
+    #ads-plan-grid .tabulator-cell .ap-date-edit[aria-invalid="true"] { background: color-mix(in srgb, var(--error-500, #ef4444) 12%, #fff); }
+    #ads-plan-grid .tabulator-cell.ap-clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #ads-plan-grid .tabulator-cell.ap-num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    #ads-plan-grid .tabulator-cell.ap-readonly { background: var(--surface-1); color: var(--text-secondary); }
+    #ads-plan-grid .tabulator-cell.ap-name { font-weight: 500; }
+    #ads-plan-grid .tabulator-cell.ap-handle, #ads-plan-grid .tabulator-cell.ap-rowmenu { padding: 0; border-right: 0; display: inline-flex; align-items: center; justify-content: center; }
+    #ads-plan-grid .tabulator-cell.ap-rowmenu .ap-iconbtn { width: 26px; height: 26px; }
+    #ads-plan-grid .tabulator-frozen.tabulator-frozen-left { border-right: 1px solid var(--border); }
+    #ads-plan-grid .tabulator-row .tabulator-frozen { background: inherit; }
+    #ads-plan-grid .ap-over { color: var(--error-700); font-weight: 700; }
+    #ads-plan-grid .tabulator-footer { background: var(--surface-1); border-top: 1px solid var(--border); color: var(--text-primary); }
+    #ads-plan-grid .tabulator-calcs { font-weight: 600; background: var(--surface-1); }
+    #ads-plan-grid .tabulator-calcs .tabulator-cell { background: var(--surface-1); }
+    #ads-plan-grid .tabulator-placeholder-contents { font-size: 0.875rem; font-weight: 400; color: var(--text-secondary); }
+
+    /* The selected cell and range wear the app's accent, not the grid library's blue. */
+    #ads-plan-grid .tabulator-tableholder:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+    #ads-plan-grid .tabulator-tableholder .tabulator-range-overlay .tabulator-range { border-color: var(--primary); }
+    #ads-plan-grid .tabulator-tableholder .tabulator-range-overlay .tabulator-range-cell-active { border-color: var(--primary); }
+    #ads-plan-grid .tabulator-row .tabulator-cell.tabulator-range-selected:not(.tabulator-range-only-cell-selected):not(.tabulator-range-row-header) { background-color: color-mix(in srgb, var(--primary) 14%, #fff); }
+    #ads-plan-grid .tabulator-range-fill-handle { background-color: var(--primary); }
+    #ads-plan-grid .tabulator-cell.tabulator-editing { border: 1px solid var(--primary); }
+    #ads-plan-grid .tabulator-cell.ap-cost { font-weight: 600; color: var(--text-primary); }
+    #ads-plan-grid .tabulator-frozen.tabulator-frozen-right { border-left: 1px solid var(--border); }
+    .tabulator-edit-list .tabulator-edit-list-item.active, .tabulator-edit-list .tabulator-edit-list-item:hover { background: var(--primary-soft, #fff7ed); color: var(--text-primary); }
+    .tabulator-edit-list .tabulator-edit-list-item.focused { outline: 1px solid var(--primary); }
+
+    /* Phase and section headings inside the grid. The content sticks to the
+       left edge so it stays readable while the columns scroll. */
+    #ads-plan-grid .tabulator-group { padding: 0; min-height: 0; background: var(--surface-1); border: 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); color: var(--text-primary); font-weight: 400; }
+    #ads-plan-grid .tabulator-group:first-child { border-top: 0; }
+    #ads-plan-grid .tabulator-group .tabulator-group-toggle { position: sticky; left: 8px; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 44px; vertical-align: top; }
+    #ads-plan-grid .tabulator-group.tabulator-group-level-1 { background: #fff; border-top: 0; border-bottom: 1px solid var(--neutral-100); }
+    #ads-plan-grid .tabulator-group.tabulator-group-level-1 .tabulator-group-toggle { left: 28px; height: 32px; }
+    #ads-plan-grid .tabulator-group .tabulator-arrow { margin: 0; border-left-color: var(--text-tertiary); }
+    #ads-plan-grid .tabulator-group.tabulator-group-visible .tabulator-arrow { border-left-color: transparent; border-top-color: var(--text-tertiary); }
+    #ads-plan-grid .tabulator-row .tabulator-row-handle .tabulator-row-handle-box .tabulator-row-handle-bar { height: 2px; margin-top: 2px; background: var(--neutral-400, #a8a29e); border-radius: 1px; }
+    #ads-plan-grid .tabulator-row:hover .tabulator-row-handle-bar { background: var(--text-secondary); }
+    .ap-ph { position: sticky; left: 32px; display: inline-flex; align-items: center; gap: 2px 10px; flex-wrap: wrap; box-sizing: border-box; max-width: calc(var(--ap-view, 100vw) - 40px); min-height: 44px; padding: 6px 12px 6px 0; vertical-align: top; }
+    :is(.ap-ph, .ap-sec) input { font: inherit; color: var(--text-primary); background: transparent; border: 1px solid transparent; border-radius: var(--radius-md); padding: 4px 6px; }
+    .ap-ph .ap-ph-name { max-width: 100%; font-size: 0.875rem; font-weight: 600; }
+    .ap-measure { position: absolute; visibility: hidden; white-space: pre; font-size: 0.875rem; font-weight: 600; }
+    .ap-ph span.ap-ph-name { padding: 4px 0; }
+    :is(.ap-ph, .ap-sec) input:hover:not(:disabled) { border-color: var(--border); background: #fff; }
+    :is(.ap-ph, .ap-sec) input:focus-visible { outline: 2px solid var(--primary); outline-offset: 0; background: #fff; }
+    :is(.ap-ph, .ap-sec) input::placeholder { color: var(--text-tertiary); }
+    .ap-ph-dates { display: inline-flex; align-items: center; gap: 2px; color: var(--text-tertiary); }
+    .ap-ph input[type="date"] { width: 6.6rem; padding-inline: 2px; }
+    .ap-ph input[type="date"]::-webkit-calendar-picker-indicator { margin-inline-start: 0; padding: 0; }
+    .ap-ph-field { display: inline-flex; align-items: center; gap: 4px; }
+    #ads-plan-grid .tabulator-row.tabulator-group span { margin-left: 0; }
+    #ads-plan-grid .tabulator-row.tabulator-group span.ap-ph-label,
+    #ads-plan-grid .tabulator-row.tabulator-group span.ap-ph-count { color: var(--text-secondary); }
+    #ads-plan-grid .tabulator-row.tabulator-group span.ap-ph-value,
+    #ads-plan-grid .tabulator-row.tabulator-group span.ap-ph-name,
+    #ads-plan-grid .tabulator-row.tabulator-group span.ap-sec-name { color: var(--text-primary); }
+    #ads-plan-grid .tabulator-row.tabulator-group span.ap-ph-value.ap-over { color: var(--error-700); }
+    #ads-plan-grid .tabulator-row.tabulator-group span.ap-ph-dates { color: var(--text-tertiary); }
+    #ads-plan-grid .tabulator-row.tabulator-group span.ap-ph-error { flex-basis: 100%; font-size: 0.75rem; font-weight: 600; color: var(--error-700); }
+    .ap-ph input[aria-invalid="true"] { border-color: var(--error-500, #ef4444); background: #fff; }
+    .ap-ph-label { font-size: 0.75rem; color: var(--text-secondary); }
+    .ap-ph-value { font-weight: 500; }
+    .ap-ph-budget { width: 5.5rem; text-align: right; font-family: var(--font-mono) !important; }
+    .ap-ph-figure { display: inline-flex; align-items: baseline; gap: 6px; }
+    .ap-ph-value { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 0.8125rem; color: var(--text-primary); }
+    .ap-ph-value.ap-over { color: var(--error-700); font-weight: 700; }
+    .ap-ph-count { font-size: 0.75rem; color: var(--text-secondary); }
+    .ap-ph-actions { display: inline-flex; align-items: center; gap: 4px; }
+    .ap-sec { position: sticky; left: 52px; display: inline-flex; align-items: baseline; gap: 12px; min-height: 32px; padding: 7px 12px 7px 0; box-sizing: border-box; vertical-align: top; }
+    .ap-sec-name { font-size: 0.8125rem; font-weight: 500; color: var(--text-primary); }
+    /* A section's name is edited on its heading: a new name renames it, another section's name merges the two. */
+    .ap-sec:has(input) { align-items: center; padding-block: 2px; }
+    .ap-sec input.ap-sec-name { max-width: 100%; margin-left: -7px; font-size: 0.8125rem; font-weight: 500; }
+    .ap-measure.ap-measure-sec { font-size: 0.8125rem; font-weight: 500; }
+
+    /* Menu and toast */
+    .ap-menu { position: fixed; inset: auto; margin: 0; min-width: 200px; max-width: min(340px, 90vw); padding: 4px; background: #fff; border: 0; border-radius: var(--radius-lg, 0.5rem); box-shadow: 0 0 0 1px rgb(28 25 23 / 0.1), 0 10px 20px -8px rgb(28 25 23 / 0.28), 0 2px 5px -2px rgb(28 25 23 / 0.12); }
+    .ap-menu hr { margin: 4px 0; border: 0; border-top: 1px solid var(--neutral-100); }
+    .ap-menu-item { display: block; width: 100%; padding: 7px 10px; font-size: 0.8125rem; text-align: left; color: var(--text-primary); background: none; border: 0; border-radius: var(--radius-md); cursor: pointer; overflow-wrap: anywhere; }
+    .ap-menu-item:hover:not(:disabled) { background: var(--surface-2); }
+    .ap-menu-item:disabled { color: var(--text-tertiary); cursor: default; }
+    .ap-menu-item.danger { color: var(--error-700); }
+    .ap-menu-item[aria-checked] { padding-left: 30px; background-repeat: no-repeat; background-position: 9px center; background-size: 14px; }
+    .ap-menu-item[aria-checked="true"] { font-weight: 600; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%231c1917' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3.5 8.5 3 3 6-7'/%3E%3C/svg%3E"); }
+    .ap-columns { width: min(34rem, 94vw); max-width: none; padding: 16px; }
+    .ap-cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: 16px 16px; }
+    .ap-cols-group { min-width: 0; margin: 0; padding: 0; border: 0; }
+    .ap-cols-group legend { padding: 0; margin-bottom: 4px; font-size: 0.6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-secondary); }
+    .ap-cols-group label { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 0.8125rem; color: var(--text-primary); cursor: pointer; }
+    .ap-cols-group input { width: 15px; height: 15px; accent-color: var(--primary); }
+    .ap-cols-foot { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--neutral-100); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+    .ap-cols-note { font-size: 0.75rem; color: var(--text-secondary); }
+    .ap-cols-save { display: flex; gap: 8px; flex: 1 1 16rem; }
+    .ap-cols-save input { flex: 1; min-width: 0; padding: 6px 10px; font-size: 0.8125rem; color: var(--text-primary); border: 1px solid var(--border); border-radius: var(--radius-md); }
+    .ap-cols-save input:focus-visible { outline: 2px solid var(--primary); outline-offset: 0; }
+    .ap-cols-error { flex-basis: 100%; font-size: 0.75rem; color: var(--error-700); }
+    .ap-toasts { position: fixed; right: 24px; bottom: 24px; z-index: 200; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: min(420px, calc(100vw - 32px)); }
+    .ap-toast { display: flex; align-items: flex-start; gap: 12px; padding: 10px 10px 10px 14px; border-radius: var(--radius-md); background: var(--neutral-900); color: #fff; font-size: 0.8125rem; line-height: 1.45; box-shadow: 0 10px 20px -8px rgb(28 25 23 / 0.45); }
+    .ap-toast.error { background: var(--error-700, #b91c1c); }
+    .ap-toast-text { flex: 1; min-width: 0; overflow-wrap: anywhere; padding-top: 1px; }
+    .ap-toast-action { flex-shrink: 0; padding: 2px 8px; font: inherit; font-weight: 700; color: #fff; background: rgb(255 255 255 / 0.16); border: 0; border-radius: calc(var(--radius-md) - 2px); cursor: pointer; }
+    .ap-toast-action:hover { background: rgb(255 255 255 / 0.28); }
+    .ap-toast-close { flex-shrink: 0; display: inline-flex; padding: 3px; color: rgb(255 255 255 / 0.8); background: none; border: 0; border-radius: calc(var(--radius-md) - 2px); cursor: pointer; }
+    .ap-toast-close:hover { color: #fff; background: rgb(255 255 255 / 0.16); }
+    .ap-toast :is(button):focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+    #ads-plan-grid .ap-placeholder .ap-btn { margin-left: 8px; }
+    @media (max-width: 640px) { .ap-toasts { right: 12px; bottom: 12px; } }
+    .ap-dialog { width: min(560px, 92vw); margin: auto; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: var(--shadow-xl); }
+    .ap-dialog::backdrop { background: rgba(23, 20, 18, 0.32); }
+
+    @media (max-width: 640px) {
+        .ap-page { padding: 16px 12px 24px; }
+        .ap-summary > div { flex-basis: 50%; border-left: 0; border-top: 1px solid var(--neutral-100); }
+        .ap-summary > div:nth-child(-n+2) { border-top: 0; }
+        .ap-ph-name { width: 100%; }
+    }
+    @media (prefers-reduced-motion: reduce) { .ap-chart > summary::before { transition: none; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ap-page">
+    <div class="ap-head">
+        <div style="min-width: 0;">
+            <a class="ap-back" href="{% url 'ads:plan_list' workspace_id=workspace.id %}">
+                <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>
+                All plans
+            </a>
+            <h1 class="ap-title">{{ plan.name }}</h1>
+            <p class="ap-sub">
+                {% if plan.goal %}{{ plan.goal }} · {% endif %}{% if plan.start_date %}{{ plan.start_date|date:"d.m.Y" }}{% endif %}{% if plan.start_date and plan.end_date %} to {% endif %}{% if plan.end_date %}{{ plan.end_date|date:"d.m.Y" }}{% endif %}{% if plan.start_date or plan.end_date %} · {% endif %}amounts in {{ plan.currency }}
+                {% if plan.is_archived %} · archived, read-only{% elif not can_edit %} · read-only{% endif %}
+            </p>
+        </div>
+        {% if can_manage %}
+        <div class="ap-actions">
+            {% if plan.is_archived %}
+            <form method="post" action="{% url 'ads:plan_update' workspace_id=workspace.id plan_id=plan.id %}">
+                {% csrf_token %}<input type="hidden" name="action" value="restore">
+                <button type="submit" class="ap-btn">Restore plan</button>
+            </form>
+            {% else %}
+            <button type="button" class="ap-btn" id="ap-settings-open">Plan settings</button>
+            <button type="button" class="btn-brand" id="ap-add-phase" style="width: auto; padding: 7px 16px;">Add phase</button>
+            {% endif %}
+        </div>
+        {% endif %}
+    </div>
+
+    <div class="ap-toolbar">
+        <div class="ap-views">
+            <button type="button" class="ap-btn" id="ap-view" aria-haspopup="menu">
+                <span class="ap-btn-label">View</span><span id="ap-view-name">Planning</span>
+                <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+            </button>
+            <button type="button" class="ap-btn" id="ap-columns-open" aria-haspopup="dialog">Columns</button>
+            {% if can_edit %}
+            <span class="ap-history">
+                <button type="button" class="ap-iconbtn" id="ap-undo" aria-label="Undo" disabled>
+                    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 3.5 2.5 6.5l3 3"/><path d="M2.5 6.5h7a4 4 0 0 1 0 8H7"/></svg>
+                </button>
+                <button type="button" class="ap-iconbtn" id="ap-redo" aria-label="Redo" disabled>
+                    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10.5 3.5 3 3-3 3"/><path d="M13.5 6.5h-7a4 4 0 0 0 0 8H9"/></svg>
+                </button>
+            </span>
+            <span class="ap-status" id="ap-status" role="status" aria-live="polite"></span>
+            {% endif %}
+        </div>
+    </div>
+    <div class="ap-grid-wrap"><div id="ads-plan-grid"></div></div>
+    <div class="ap-menu" id="ap-menu" popover></div>
+    <div class="ap-menu ap-columns" id="ap-columns" popover aria-label="Columns shown"></div>
+
+    <div class="ap-overview">
+    <dl class="ap-summary">
+        <div><dt>Budget</dt><dd id="ap-total">–</dd></div>
+        <div><dt>Planned</dt><dd id="ap-planned">–</dd></div>
+        <div><dt>Unallocated</dt><dd id="ap-unplanned">–</dd></div>
+        {% if plan.vat_rate is not None %}<div><dt>Planned incl. {{ plan.vat_rate|floatformat:"-2" }}% VAT</dt><dd id="ap-vat">–</dd></div>{% endif %}
+        <div><dt>Delivered (linked lines)</dt><dd id="ap-actual">–</dd></div>
+    </dl>
+
+    <details class="ap-chart" id="ap-chart" open>
+        <summary><h2>Spend over time</h2><span class="ap-chart-sub">Average planned spend per day, by phase</span></summary>
+        <div class="ap-chart-body">
+            <div class="ap-legend"></div>
+            <div class="ap-chart-plot" hidden><canvas role="img" aria-label="Average planned spend per day, stacked by phase"></canvas></div>
+            <p class="ap-chart-empty">Nothing to draw yet. A line appears here once it has a cost and dates.</p>
+            <p class="ap-chart-note" hidden></p>
+        </div>
+    </details>
+    </div>
+
+    <p class="ap-hint" id="ap-hint">
+        {% if can_edit %}Click a cell and type to replace what it holds; <kbd>F2</kbd> or a double-click edits it. <kbd>Tab</kbd> and <kbd>Shift</kbd>+<kbd>Tab</kbd> move across, <kbd>Enter</kbd> stores and moves down, <kbd>Alt</kbd>+<kbd>Enter</kbd> starts a new line in Targeting and Notes. <kbd>Esc</kbd>, then <kbd>Tab</kbd>, leaves the cells. <kbd>Shift</kbd>+<kbd>F10</kbd> opens the line's menu. Dates are typed as 15.09.2025.
+        Drag a line by its handle to reorder it or move it to another phase; rename a section on its heading.
+        <span id="ap-hint-paste">Paste from a spreadsheet at the selected cell; missing lines are added.</span>{% else %}You can view this plan but not change it. Arrow keys, <kbd>Tab</kbd> and <kbd>Enter</kbd> move between cells; <kbd>Esc</kbd>, then <kbd>Tab</kbd>, leaves them.{% endif %}
+    </p>
+
+    {% if can_manage and not plan.is_archived %}
+    <dialog class="ap-dialog" id="ap-settings" {% if settings_open %}data-open="1"{% endif %}>
+        <form method="post" action="{% url 'ads:plan_update' workspace_id=workspace.id plan_id=plan.id %}" style="padding: 20px; display: flex; flex-wrap: wrap; gap: 12px;">
+            {% csrf_token %}
+            <h2 style="flex-basis: 100%; font-size: 1rem; font-weight: 600; color: var(--text-primary);">Plan settings</h2>
+            {% include "ads/_plan_form_fields.html" %}
+            <div style="flex-basis: 100%; display: flex; justify-content: space-between; gap: 8px; margin-top: 6px;">
+                <span style="display: flex; gap: 8px;">
+                    <button type="submit" name="action" value="archive" class="ap-btn" formnovalidate>Archive plan</button>
+                    <button type="submit" name="action" value="duplicate" class="ap-btn" formnovalidate title="Copy this plan with its phases and lines, for a budget variant">Duplicate plan</button>
+                </span>
+                <span style="display: flex; gap: 8px;">
+                    <button type="button" class="ap-btn" id="ap-settings-close">Cancel</button>
+                    <button type="submit" class="btn-brand" style="width: auto; padding: 7px 16px;">Save settings</button>
+                </span>
+            </div>
+        </form>
+    </dialog>
+    {% endif %}
+
+    {{ grid_config|json_script:"ads-plan-config" }}
+    <script src="{% static 'js/vendor/tabulator.min.js' %}"></script>
+    <script src="{% static 'js/ads-plan.js' %}"></script>
+</div>
+{% endblock %}

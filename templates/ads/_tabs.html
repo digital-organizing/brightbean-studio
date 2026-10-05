@@ -1,0 +1,4 @@
+<div class="ad-tabs" style="display: flex; gap: 4px; border-bottom: 1px solid var(--neutral-100); margin-bottom: 18px;">
+    <a href="{% url 'ads:overview' workspace_id=workspace.id %}" style="padding: 8px 14px; font-size: 0.875rem; font-weight: 600; text-decoration: none; border-bottom: 2px solid {% if active_tab == 'overview' %}var(--primary){% else %}transparent{% endif %}; color: {% if active_tab == 'overview' %}var(--neutral-900){% else %}var(--text-tertiary){% endif %};">Overview</a>
+    <a href="{% url 'ads:plan_list' workspace_id=workspace.id %}" style="padding: 8px 14px; font-size: 0.875rem; font-weight: 600; text-decoration: none; border-bottom: 2px solid {% if active_tab == 'plans' %}var(--primary){% else %}transparent{% endif %}; color: {% if active_tab == 'plans' %}var(--neutral-900){% else %}var(--text-tertiary){% endif %};">Plans</a>
+</div>

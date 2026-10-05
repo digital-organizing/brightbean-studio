@@ -186,6 +186,7 @@ PERMISSION_KEYS = [
     "delete_media",
     "manage_media",
     "view_ads",
+    "manage_ad_plans",
 ]
 
 BUILTIN_ROLE_PERMISSIONS = {
@@ -205,6 +206,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "delete_media": True,
         "manage_media": True,
         "view_ads": True,
+        "manage_ad_plans": True,
     },
     "editor": {
         "create_posts": True,
@@ -221,6 +223,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "delete_media": True,
         "manage_media": False,
         "view_ads": True,
+        "manage_ad_plans": True,
     },
     "contributor": {
         "create_posts": True,
@@ -237,6 +240,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "delete_media": False,
         "manage_media": False,
         "view_ads": False,
+        "manage_ad_plans": False,
     },
     "client": {
         "create_posts": False,
@@ -253,6 +257,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "delete_media": False,
         "manage_media": False,
         "view_ads": True,
+        "manage_ad_plans": False,
     },
     "viewer": {
         "create_posts": False,
@@ -269,6 +274,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "delete_media": False,
         "manage_media": False,
         "view_ads": True,
+        "manage_ad_plans": False,
     },
 }
 

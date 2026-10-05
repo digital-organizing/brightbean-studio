@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% load ads_extras %}
+
+{% block title %}Import a plan — {{ workspace.name }} — Brightbean{% endblock %}
+
+{% block extra_head %}
+<style>
+    .ap-list-row td { font-family: var(--font-mono); }
+    .ap-list-row td.ap-txt { font-family: inherit; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div style="padding: 22px 24px 40px; display: flex; flex-direction: column; flex: 1;">
+    <div style="margin-bottom: 18px;">
+        <a href="{% url 'ads:plan_list' workspace_id=workspace.id %}" style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; color: var(--text-tertiary); text-decoration: none;">
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>
+            All plans
+        </a>
+        <h1 style="font-size: 1.5rem; font-weight: 600; color: var(--neutral-900); letter-spacing: -0.01em;">Import an Excel plan</h1>
+        <p style="font-size: 0.8125rem; color: var(--text-tertiary); margin-top: 2px;">
+            {% if sheets %}Read from {{ filename }}. Nothing is stored until you import.{% else %}Each sheet of the file becomes a plan, with its phases, sections and lines.{% endif %}
+        </p>
+    </div>
+
+    {% if error %}
+    <div role="alert" style="padding: 12px 16px; margin-bottom: 16px; background: var(--error-50); border: 1px solid var(--error-500); border-radius: var(--radius-md); font-size: 0.875rem; color: var(--error-700);">{{ error }}</div>
+    {% endif %}
+
+    {% if sheets %}
+    <form method="post" id="ap-import-confirm">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="confirm">
+        <div style="background: #fff; border: 1px solid var(--border); border-radius: var(--radius-xl); overflow-x: auto;">
+            <table style="width: 100%; border-collapse: collapse; font-size: 0.8125rem;">
+                <thead>
+                    <tr style="text-align: right; font-size: 0.6875rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">
+                        <th style="padding: 10px 14px; text-align: left;">Import</th>
+                        <th style="padding: 10px 14px; text-align: left;">Plan</th>
+                        <th style="padding: 10px 14px;">Period</th>
+                        <th style="padding: 10px 14px;">Phases</th>
+                        <th style="padding: 10px 14px;">Lines</th>
+                        <th style="padding: 10px 14px;">Budget</th>
+                        <th style="padding: 10px 14px;">Sum of lines</th>
+                        <th style="padding: 10px 14px;">Sheet total</th>
+                        <th style="padding: 10px 14px; text-align: left;">Check</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for entry in sheets %}
+                    {% with sheet=entry.sheet %}
+                    <tr style="border-top: 1px solid var(--neutral-100); text-align: right; color: var(--text-secondary);" class="ap-list-row">
+                        <td style="padding: 12px 14px; text-align: left;"><input type="checkbox" name="sheet" value="{{ entry.index }}" aria-label="Import {{ sheet.name }}" {% if entry.checked %}checked{% endif %}></td>
+                        <td style="padding: 12px 14px; text-align: left;" class="ap-txt">
+                            <span style="font-weight: 600; color: var(--text-primary);">{{ sheet.name }}</span>
+                            <div style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 2px;">{% if sheet.goal %}{{ sheet.goal }} · {% endif %}{{ sheet.phases|join:", "|default:"no phases" }}</div>
+                        </td>
+                        <td style="padding: 12px 14px; white-space: nowrap;">{{ sheet.start_date|default:"–" }}{% if sheet.end_date %} to {{ sheet.end_date }}{% endif %}</td>
+                        <td style="padding: 12px 14px;">{{ sheet.phases|length }}</td>
+                        <td style="padding: 12px 14px;">{{ sheet.lines|length }}</td>
+                        <td style="padding: 12px 14px; white-space: nowrap;">{{ sheet.budget|money }}</td>
+                        <td style="padding: 12px 14px; white-space: nowrap;">{{ sheet.lines_total|money }}</td>
+                        <td style="padding: 12px 14px; white-space: nowrap;">{{ sheet.sheet_total|money }}</td>
+                        <td style="padding: 12px 14px; text-align: left; white-space: nowrap;" class="ap-txt">
+                            {% if sheet.totals_match is None %}<span style="color: var(--text-tertiary);">No total in sheet</span>
+                            {% elif sheet.totals_match %}<span style="color: var(--success-700); font-weight: 600;">Matches the sheet</span>
+                            {% else %}<span style="color: var(--error-700); font-weight: 600;">Differs from the sheet</span>{% endif %}
+                        </td>
+                    </tr>
+                    {% endwith %}
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div style="display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-top: 16px;">
+            <label style="display: flex; flex-direction: column; gap: 4px; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary);">
+                Currency of the amounts
+                <input type="text" name="currency" value="{{ currency }}" required maxlength="3" placeholder="CHF"
+                       style="width: 90px; padding: 8px 10px; font-size: 0.875rem; font-weight: 400; border: 1px solid var(--border); border-radius: var(--radius-md);">
+            </label>
+            <button type="submit" class="btn-brand" style="width: auto; padding: 9px 18px;">Import selected plans</button>
+            <a href="{% url 'ads:plan_list' workspace_id=workspace.id %}" style="padding: 9px 4px; font-size: 0.875rem; color: var(--text-tertiary);">Cancel</a>
+        </div>
+        <p style="margin-top: 12px; font-size: 0.75rem; color: var(--text-tertiary); max-width: 760px;">
+            "Sum of lines" is what the importer read; "Sheet total" is the sheet's own Total cell. A difference means a line was not read as the sheet shows it.
+            Reporting columns beside a plan are not imported; actual delivery comes from the ad platform once a line is linked.
+        </p>
+    </form>
+    <form method="post" enctype="multipart/form-data" style="margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--neutral-100); display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+        {% csrf_token %}
+        <span style="font-size: 0.8125rem; color: var(--text-secondary);">Wrong file?</span>
+        <input type="file" name="file" accept=".xlsx" required style="font-size: 0.8125rem;">
+        <button type="submit" style="padding: 7px 14px; font-size: 0.8125rem; font-weight: 600; background: #fff; border: 1px solid var(--border); border-radius: var(--radius-md); cursor: pointer;">Read another file</button>
+    </form>
+    {% else %}
+    <form method="post" enctype="multipart/form-data" id="ap-import-upload" style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 20px; background: #fff; border: 1px solid var(--border); border-radius: var(--radius-xl);">
+        {% csrf_token %}
+        <input type="file" name="file" accept=".xlsx" required style="font-size: 0.875rem;">
+        <button type="submit" class="btn-brand" style="width: auto; padding: 9px 18px;">Read file</button>
+    </form>
+    <p style="margin-top: 12px; font-size: 0.8125rem; color: var(--text-tertiary); max-width: 760px;">
+        The importer looks for tables with a "Name" column and a "Publisher" or "Kosten" column. A heading directly above a table becomes a section, any other heading a phase.
+        Kampagne, Laufzeit, Budget, Ziel and MwSt are read from the sheet. You review the result before anything is saved.
+    </p>
+    {% endif %}
+</div>
+{% endblock %}

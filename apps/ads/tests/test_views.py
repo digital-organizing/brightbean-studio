@@ -88,8 +88,9 @@ def test_overview_shows_totals_campaigns_and_the_sidebar_entry(client, editor, w
     html = response.content.decode()
 
     assert response.status_code == 200
-    assert "CHF 14,999.26" in html and "120,000" in html and "2.00%" in html
-    assert "Autumn push" in html and "Zurich 25-44" in html and "CHF 15,000.00 / total" in html
+    # Amounts and counts in the Swiss form the agency's plans use.
+    assert "CHF 14’999.26" in html and "120’000" in html and "2.00%" in html
+    assert "Autumn push" in html and "Zurich 25-44" in html and "CHF 15’000.00 / total" in html
     assert "delivering" in html
     assert response.context["days"] == 30
     assert f'href="{reverse("ads:overview", kwargs={"workspace_id": workspace.id})}"' in html

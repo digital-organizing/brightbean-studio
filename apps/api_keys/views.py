@@ -47,9 +47,9 @@ from apps.workspaces.models import Workspace
 # API-key issuance until the feature they gate ships. Stored API keys may
 # still carry these strings; they just don't appear in the picker.
 #
-# ``view_ads`` gates the ads pages only; no API route or MCP tool reads it yet,
-# so a key carrying it could do nothing with it.
-_HIDDEN_FROM_ISSUANCE: set[str] = {"view_ads"}
+# The ads permissions gate the ads pages only; no API route or MCP tool reads
+# them yet, so a key carrying one could do nothing with it.
+_HIDDEN_FROM_ISSUANCE: set[str] = {"view_ads", "manage_ad_plans"}
 
 # ---------------------------------------------------------------------------
 # Authorization decorator

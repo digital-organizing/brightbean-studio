@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% load ads_extras %}
+
+{% block title %}Ad plans — {{ workspace.name }} — Brightbean{% endblock %}
+
+{% block extra_head %}
+<style>
+    .ap-list-row td { font-family: var(--font-mono); }
+    .ap-list-row td.ap-txt { font-family: inherit; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div style="padding: 22px 24px 40px; display: flex; flex-direction: column; flex: 1;">
+    <div style="margin-bottom: 14px;">
+        <h1 style="font-size: 1.5rem; font-weight: 600; color: var(--neutral-900); letter-spacing: -0.01em;">Ads</h1>
+        <p style="font-size: 0.8125rem; color: var(--text-tertiary); margin-top: 2px;">Plan which ads run where, when, and for how much.</p>
+    </div>
+    {% include "ads/_tabs.html" with active_tab="plans" %}
+
+    {% if can_edit %}
+    <form method="post" id="ap-plan-form" style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 16px; margin-bottom: 20px; background: #fff; border: 1px solid var(--border); border-radius: var(--radius-xl);">
+        {% csrf_token %}
+        {% include "ads/_plan_form_fields.html" %}
+        <button type="submit" class="btn-brand" style="width: auto; padding: 9px 18px;">Create plan</button>
+    </form>
+    {% endif %}
+
+    {% if can_edit %}
+    <p style="margin: -8px 0 20px; font-size: 0.8125rem; color: var(--text-secondary);">
+        Already have the plan as a spreadsheet? <a href="{% url 'ads:plan_import' workspace_id=workspace.id %}" style="color: var(--primary); font-weight: 600;">Import an Excel plan</a>
+    </p>
+    {% endif %}
+
+    {% if summaries %}
+    <div style="background: #fff; border: 1px solid var(--border); border-radius: var(--radius-xl); overflow-x: auto;">
+        <table style="width: 100%; border-collapse: collapse; font-size: 0.8125rem;">
+            <thead>
+                <tr style="text-align: right; font-size: 0.6875rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">
+                    <th style="padding: 10px 14px; text-align: left;">Plan</th>
+                    <th style="padding: 10px 14px;">Period</th>
+                    <th style="padding: 10px 14px;">Lines</th>
+                    <th style="padding: 10px 14px;">Budget</th>
+                    <th style="padding: 10px 14px;">Planned</th>
+                    <th style="padding: 10px 14px;">Delivered</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for s in summaries %}
+                <tr style="border-top: 1px solid var(--neutral-100); text-align: right; color: var(--text-secondary);" class="ap-list-row">
+                    <td style="padding: 12px 14px; text-align: left;" class="ap-txt">
+                        <a href="{% url 'ads:plan_detail' workspace_id=workspace.id plan_id=s.plan.id %}" style="font-weight: 600; color: var(--text-primary); text-decoration: none;">{{ s.plan.name }}</a>
+                        {% if s.plan.is_archived %}<span style="margin-left: 8px; padding: 2px 7px; border-radius: var(--radius-full); font-size: 0.6875rem; font-weight: 600; color: var(--text-secondary); background: var(--surface-2);">Archived</span>{% endif %}
+                    </td>
+                    <td style="padding: 12px 14px; white-space: nowrap;">{% if s.plan.start_date %}{{ s.plan.start_date|date:"d.m.Y" }}{% endif %}{% if s.plan.start_date and s.plan.end_date %} to {% endif %}{% if s.plan.end_date %}{{ s.plan.end_date|date:"d.m.Y" }}{% endif %}{% if not s.plan.start_date and not s.plan.end_date %}–{% endif %}</td>
+                    <td style="padding: 12px 14px;">{{ s.row_count }}</td>
+                    <td style="padding: 12px 14px; white-space: nowrap;">{{ s.plan.total_budget|money:s.plan.currency }}</td>
+                    <td style="padding: 12px 14px; white-space: nowrap;">{{ s.planned|money:s.plan.currency }}</td>
+                    <td style="padding: 12px 14px; white-space: nowrap;">{% if s.has_actual %}{{ s.actual|money:s.plan.currency }}{% else %}–{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p style="padding: 28px 4px; font-size: 0.9375rem; color: var(--text-secondary);">
+        No plans yet.{% if can_edit %} Name one above to start planning.{% endif %}
+    </p>
+    {% endif %}
+
+    <p style="margin-top: 14px; font-size: 0.8125rem;">
+        {% if show_archived %}<a href="?" style="color: var(--text-tertiary);">Hide archived plans</a>{% else %}<a href="?archived=1" style="color: var(--text-tertiary);">Show archived plans</a>{% endif %}
+    </p>
+</div>
+{% endblock %}

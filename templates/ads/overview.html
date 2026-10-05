@@ -43,6 +43,7 @@
                 {% if account.last_synced_at %}synced {{ account.last_synced_at|naturaltime }}{% else %}not synced yet{% endif %}
             </p>
         </div>
+        {% include "ads/_tabs.html" with active_tab="overview" %}
 
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--neutral-100);">
             {% if accounts|length > 1 %}
@@ -80,11 +81,11 @@
             </div>
             <div class="ad-card ad-kpi">
                 <div class="ad-kpi-label">Impressions</div>
-                <div class="ad-kpi-value">{{ report.totals.impressions|intcomma }}</div>
+                <div class="ad-kpi-value">{{ report.totals.impressions|count }}</div>
             </div>
             <div class="ad-card ad-kpi">
                 <div class="ad-kpi-label">Link clicks</div>
-                <div class="ad-kpi-value">{{ report.totals.link_clicks|intcomma }}</div>
+                <div class="ad-kpi-value">{{ report.totals.link_clicks|count }}</div>
             </div>
             <div class="ad-card ad-kpi">
                 <div class="ad-kpi-label">Link click rate</div>
@@ -98,7 +99,7 @@
 
         <div class="ad-card" style="padding: 20px;">
             <div style="font-size: 0.8125rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 14px;">
-                Daily spend in {{ account.currency }} · {{ report.since|date:"M j" }} to {{ report.until|date:"M j, Y" }}
+                Daily spend in {{ account.currency }} · {{ report.since|date:"d.m." }} to {{ report.until|date:"d.m.Y" }}
             </div>
             <div style="position: relative; width: 100%; height: 240px; overflow: hidden;">
                 <canvas id="ads-spend-chart"
@@ -134,13 +135,13 @@
                                 <span class="ad-caret" :class="open ? 'open' : ''">›</span>{{ c.name }}
                                 <span class="ad-state {{ c.state }}">{{ c.state }}</span>
                                 <div class="ad-meta" style="padding-left: 14px;">
-                                    {% if c.start %}{{ c.start|date:"M j, Y" }}{% if c.stop %} to {{ c.stop|date:"M j, Y" }}{% else %}, no end date{% endif %} · {% endif %}{{ c.adsets|length }} ad set{{ c.adsets|length|pluralize }}
+                                    {% if c.start %}{{ c.start|date:"d.m.Y" }}{% if c.stop %} to {{ c.stop|date:"d.m.Y" }}{% else %}, no end date{% endif %} · {% endif %}{{ c.adsets|length }} ad set{{ c.adsets|length|pluralize }}
                                 </div>
                             </td>
                             <td>{% if c.budget is None %}on ad sets{% else %}{{ c.budget|money:account.currency }} / {{ c.budget_period }}{% endif %}</td>
                             <td class="spend">{{ c.totals.spend|money:account.currency }}</td>
-                            <td>{{ c.totals.impressions|intcomma }}</td>
-                            <td>{{ c.totals.link_clicks|intcomma }}</td>
+                            <td>{{ c.totals.impressions|count }}</td>
+                            <td>{{ c.totals.link_clicks|count }}</td>
                             <td>{% if c.totals.ctr is None %}–{% else %}{{ c.totals.ctr|floatformat:2 }}%{% endif %}</td>
                             <td>{{ c.totals.cpc|money:account.currency }}</td>
                         </tr>
@@ -149,8 +150,8 @@
                             <td class="first">{{ s.name }}</td>
                             <td></td>
                             <td>{{ s.totals.spend|money:account.currency }}</td>
-                            <td>{{ s.totals.impressions|intcomma }}</td>
-                            <td>{{ s.totals.link_clicks|intcomma }}</td>
+                            <td>{{ s.totals.impressions|count }}</td>
+                            <td>{{ s.totals.link_clicks|count }}</td>
                             <td>{% if s.totals.ctr is None %}–{% else %}{{ s.totals.ctr|floatformat:2 }}%{% endif %}</td>
                             <td>{{ s.totals.cpc|money:account.currency }}</td>
                         </tr>
@@ -161,7 +162,7 @@
             </div>
             {% else %}
             <p style="padding: 28px 20px; font-size: 0.875rem; color: var(--text-secondary);">
-                No delivery between {{ report.since|date:"M j" }} and {{ report.until|date:"M j, Y" }}. Try a longer period.
+                No delivery between {{ report.since|date:"d.m." }} and {{ report.until|date:"d.m.Y" }}. Try a longer period.
             </p>
             {% endif %}
         </div>
@@ -179,7 +180,7 @@
             } catch (e) { return; }
             var currency = canvas.dataset.currency || '';
             function amount(value) {
-                return (currency + ' ' + Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })).trim();
+                return (currency + ' ' + Number(value).toLocaleString('de-CH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/['’]/g, '’')).trim();
             }
             new Chart(canvas.getContext('2d'), {
                 type: 'bar',
