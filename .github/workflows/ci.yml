@@ -125,6 +125,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [lint, typecheck, test]
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -134,14 +137,72 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
 
+      # Pull requests only build; a push to main also publishes the image the
+      # app host runs.
+      - name: Log in to ghcr.io
+        if: github.event_name == 'push'
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Build image
         uses: docker/build-push-action@f9f3042f7e2789586610d6e8b85c8f03e5195baf # v7.2.0
         with:
           context: .
-          push: false
-          tags: brightbean:latest
+          push: ${{ github.event_name == 'push' }}
+          tags: ghcr.io/${{ github.repository }}:main
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # Asks digital organizing's app platform for the deploy to studio.d-o.li:
+  # the job joins the tailnet and logs in to the app host through Tailscale
+  # SSH, so this repository holds no SSH key. It hands over no compose file:
+  # the stack is in the infra repository (apps/studio.compose.yml). With
+  # id-token the job proves to the app host which repository it runs in. The
+  # platform runs the migrations before it switches to the new image.
+  #
+  # These are the steps of the shared workflow
+  # digital-organizing/infra/.github/workflows/deploy.yml, copied here: that
+  # repository is private and this one is public, and a public repository
+  # cannot call a workflow of a private one. Keep the two the same.
+  deploy:
+    name: Deploy
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'digital-organizing/brightbean-studio'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      packages: read
+      id-token: write
+    concurrency:
+      group: deploy-studio-prod
+      cancel-in-progress: false
+    steps:
+      - name: Join the tailnet as a CI node
+        uses: tailscale/github-action@6cae46e2d796f265265cfcf628b72a32b4d7cade # v3.3.0
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci-daily
+
+      - name: Deploy
+        env:
+          APP: studio-prod
+          HOST: app-daily
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          address=$(tailscale ip -4 "$HOST")
+          run() { ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 "deploy@$address" "$@"; }
+          # GitHub's word for which repository this job runs in, good for this
+          # host only; the app host deploys an app from its own repository only.
+          oidc=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=app-deploy:$HOST" | jq -r .value)
+          echo "::add-mask::$oidc"
+          # The job's own token, which only lives as long as this run, lets the
+          # server pull the private image.
+          { echo "oidc $oidc"; echo "registry $REGISTRY_TOKEN"; } | run "deploy $APP"
 
   secrets-scan:
     name: Secret scan (gitleaks)
