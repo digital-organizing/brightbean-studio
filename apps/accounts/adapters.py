@@ -3,7 +3,7 @@ from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
 from allauth.utils import build_absolute_uri
 
 from apps.accounts.models import OAuthConnection
-from apps.accounts.signup_links import custom_signup_url
+from apps.accounts.signup_links import custom_signup_url, signup_allowed_for
 from apps.common.mail import transactional
 
 
@@ -39,6 +39,10 @@ class AccountAdapter(DefaultAccountAdapter):
 
 class SocialAccountAdapter(DefaultSocialAccountAdapter):
     """Custom adapter that syncs Google social logins to OAuthConnection."""
+
+    def is_open_for_signup(self, request, sociallogin):
+        """Honor ``SIGNUP_ALLOWED_EMAIL_DOMAINS`` for a first login with Google."""
+        return signup_allowed_for(request, sociallogin.user.email)
 
     def populate_user(self, request, sociallogin, data):
         """Set user.name from Google profile (custom User model has 'name', not first/last)."""

@@ -40,3 +40,19 @@ def custom_signup_url(request):
     if not settings.CUSTOM_SIGNUP_URL or pending_invite_email(request):
         return ""
     return settings.CUSTOM_SIGNUP_URL
+
+
+def signup_allowed_for(request, email):
+    """Whether this address may create an account.
+
+    With ``SIGNUP_ALLOWED_EMAIL_DOMAINS`` set, only addresses of those domains
+    may, and the address a pending invite was sent to.
+    """
+    domains = settings.SIGNUP_ALLOWED_EMAIL_DOMAINS
+    if not domains:
+        return True
+    email = (email or "").strip().lower()
+    if email.rpartition("@")[2] in domains:
+        return True
+    invited = pending_invite_email(request)
+    return bool(invited) and invited.strip().lower() == email

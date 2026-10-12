@@ -263,6 +263,14 @@ ACCOUNT_EMAIL_SUBJECT_PREFIX = ""
 ACCOUNT_USER_MODEL_USERNAME_FIELD = None
 LOGIN_REDIRECT_URL = "/"
 ACCOUNT_LOGOUT_REDIRECT_URL = "/accounts/login/"
+# Email domains that may sign up on their own, comma-separated (for example
+# "example.org,example.com"). Empty leaves signup open to everyone. An invited
+# person can always sign up with the invited address, whatever its domain
+# (see apps/accounts/signup_links.py).
+SIGNUP_ALLOWED_EMAIL_DOMAINS = [
+    d.strip().lower().lstrip("@") for d in env.list("SIGNUP_ALLOWED_EMAIL_DOMAINS", default=[]) if d.strip()
+]
+ACCOUNT_FORMS = {"signup": "apps.accounts.forms.SignupForm"}
 # Where "Sign up" links send people instead of Studio's own /accounts/signup/
 # (see apps/accounts/signup_links.py). Empty keeps the built-in signup.
 CUSTOM_SIGNUP_URL = env("CUSTOM_SIGNUP_URL", default="").strip()
