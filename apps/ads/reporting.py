@@ -8,13 +8,12 @@ from decimal import Decimal
 
 from django.db.models import Max, Sum
 
+from providers.ads.types import ZERO_DECIMAL_CURRENCIES
+
 from .models import AdAccount, AdCampaign, SpendSnapshot
 from .sync import account_today
 
-# Currencies Meta budgets in whole units; every other currency is in hundredths.
-ZERO_DECIMAL_CURRENCIES = frozenset(
-    {"CLP", "COP", "CRC", "HUF", "ISK", "IDR", "JPY", "KRW", "PYG", "TWD", "VND"},
-)
+__all__ = ["ZERO_DECIMAL_CURRENCIES"]
 
 # A campaign counts as delivering if it spent today or yesterday. The platform's
 # own status cannot answer this: a campaign stays "ACTIVE" for years after its

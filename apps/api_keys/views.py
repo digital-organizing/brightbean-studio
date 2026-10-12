@@ -49,7 +49,7 @@ from apps.workspaces.models import Workspace
 #
 # The ads permissions gate the ads pages only; no API route or MCP tool reads
 # them yet, so a key carrying one could do nothing with it.
-_HIDDEN_FROM_ISSUANCE: set[str] = {"view_ads", "manage_ad_plans"}
+_HIDDEN_FROM_ISSUANCE: set[str] = {"view_ads", "manage_ad_plans", "push_ads"}
 
 # ---------------------------------------------------------------------------
 # Authorization decorator

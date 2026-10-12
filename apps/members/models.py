@@ -187,6 +187,7 @@ PERMISSION_KEYS = [
     "manage_media",
     "view_ads",
     "manage_ad_plans",
+    "push_ads",
 ]
 
 BUILTIN_ROLE_PERMISSIONS = {
@@ -207,6 +208,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "manage_media": True,
         "view_ads": True,
         "manage_ad_plans": True,
+        "push_ads": True,
     },
     "editor": {
         "create_posts": True,
@@ -224,6 +226,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "manage_media": False,
         "view_ads": True,
         "manage_ad_plans": True,
+        "push_ads": False,
     },
     "contributor": {
         "create_posts": True,
@@ -241,6 +244,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "manage_media": False,
         "view_ads": False,
         "manage_ad_plans": False,
+        "push_ads": False,
     },
     "client": {
         "create_posts": False,
@@ -256,8 +260,9 @@ BUILTIN_ROLE_PERMISSIONS = {
         "edit_media": False,
         "delete_media": False,
         "manage_media": False,
-        "view_ads": True,
+        "view_ads": False,  # clients approve creatives in the portal; the ads pages hold budgets and team notes
         "manage_ad_plans": False,
+        "push_ads": False,
     },
     "viewer": {
         "create_posts": False,
@@ -275,6 +280,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "manage_media": False,
         "view_ads": True,
         "manage_ad_plans": False,
+        "push_ads": False,
     },
 }
 

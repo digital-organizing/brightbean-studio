@@ -430,3 +430,61 @@ def test_a_section_is_renamed_for_its_lines_only_by_someone_who_may_edit(client,
     assert _send(client, "post", url, {"rows": "x"}).status_code == 400
     foreign.refresh_from_db()
     assert foreign.section == "Theirs"
+
+
+@pytest.mark.django_db
+def test_the_push_preview_is_for_planners_and_creating_needs_the_right_to_push(
+    client, organization, workspace, plan, account
+):
+    row = AdPlanRow.objects.create(plan=plan, name="fb-ig_awareness_dfi", ad_account=account)
+    url = _url("plan_row_push", workspace, plan_id=plan.id, row_id=row.id)
+
+    _login(client, organization, workspace, "viewer", email="v@example.com")
+    assert client.get(url).status_code == 403
+
+    _login(client, organization, workspace, "editor")
+    preview = client.get(url).json()
+    assert preview["canPush"] is False and any("not switched on" in text for text in preview["preview"]["blockers"])
+    assert _send(client, "post", url, {"action": "push"}).status_code == 403
+
+    _login(client, organization, workspace, "manager", email="m@example.com")
+    assert client.get(url).json()["canPush"] is True
+    # Still blocked by what the line lacks: nothing is sent, and it says why.
+    refused = _send(client, "post", url, {"action": "push"})
+    assert refused.status_code == 400 and "not switched on" in refused.json()["errors"]["push"]
+    row.refresh_from_db()
+    assert row.platform_campaign_id == ""
+
+
+@pytest.mark.django_db
+def test_a_plans_special_ad_categories_are_set_in_its_settings(client, editor, workspace, plan):
+    url = _url("plan_update", workspace, plan_id=plan.id)
+
+    client.post(
+        url, {"name": plan.name, "currency": "CHF", "special_ad_categories": ["ISSUES_ELECTIONS_POLITICS", "HOUSING"]}
+    )
+    plan.refresh_from_db()
+    assert plan.special_ad_categories == ["ISSUES_ELECTIONS_POLITICS", "HOUSING"]
+
+    bad = client.post(url, {"name": plan.name, "currency": "CHF", "special_ad_categories": ["WHATEVER"]})
+    plan.refresh_from_db()
+    assert bad.status_code in (200, 400) and plan.special_ad_categories == ["ISSUES_ELECTIONS_POLITICS", "HOUSING"]
+
+
+@pytest.mark.django_db
+def test_a_plans_pages_are_set_in_its_settings_one_for_all_and_one_per_language(client, editor, workspace, plan):
+    url = _url("plan_update", workspace, plan_id=plan.id)
+
+    client.post(
+        url,
+        {"name": plan.name, "currency": "CHF", "page": "111", "instagram": "900", "page_fr": "222", "page_it": ""},
+    )
+    plan.refresh_from_db()
+    assert plan.pages == {"": "111", "fr": "222"} and plan.instagram_accounts == {"": "900"}
+
+    page = client.get(_url("plan_detail", workspace, plan_id=plan.id))
+    assert (page.context["form"]["page"].value(), page.context["form"]["page_fr"].value()) == ("111", "222")
+
+    client.post(url, {"name": plan.name, "currency": "CHF", "page": "not a number"})
+    plan.refresh_from_db()
+    assert plan.pages == {"": "111", "fr": "222"}  # refused, nothing changed

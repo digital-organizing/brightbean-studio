@@ -23,6 +23,10 @@ class EventType(models.TextChoices):
     APPROVAL_STALLED = "approval_stalled", "Stalled approval escalation"
     APPROVAL_HOLD_REQUESTED = "approval_hold_requested", "Client requested a hold"
     CLIENT_CONNECTED_ACCOUNTS = "client_connected_accounts", "Client connected accounts"
+    AD_CREATIVE_APPROVAL_REQUESTED = "ad_creative_approval_requested", "Ad creative waiting for approval"
+    AD_CREATIVE_APPROVED = "ad_creative_approved", "Ad creative approved"
+    AD_CREATIVE_CHANGES_REQUESTED = "ad_creative_changes_requested", "Ad creative changes requested"
+    AD_CONNECTION_EXPIRING = "ad_connection_expiring", "Your ad platform connection is about to expire"
 
 
 class Channel(models.TextChoices):

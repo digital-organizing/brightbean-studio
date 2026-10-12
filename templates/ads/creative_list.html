@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+
+{% block title %}Creatives — {{ workspace.name }} — Brightbean{% endblock %}
+
+{% block extra_head %}{% include "ads/_creative_styles.html" %}{% endblock %}
+
+{% block content %}
+<div class="cr-page">
+    <div style="margin-bottom: 14px;">
+        <h1 style="font-size: 1.5rem; font-weight: 600; color: var(--neutral-900); letter-spacing: -0.01em;">Ads</h1>
+        <p style="font-size: 0.8125rem; color: var(--text-tertiary); margin-top: 2px;">The ad ideas of this workspace, with their text and files per language.</p>
+    </div>
+    {% include "ads/_tabs.html" with active_tab="creatives" %}
+
+    {% if can_edit %}
+    <form method="post" style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 16px; margin-bottom: 20px; background: #fff; border: 1px solid var(--border); border-radius: var(--radius-xl);">
+        {% csrf_token %}
+        <label style="flex: 1 1 280px; max-width: 28rem;">
+            <span class="cr-label">Name of the creative</span>
+            <input class="cr-input" type="text" name="name" maxlength="200" required placeholder="Keyvisual" value="{{ form.name.value|default_if_none:'' }}">
+            {% for error in form.name.errors %}<span class="cr-error">{{ error }}</span>{% endfor %}
+        </label>
+        <button type="submit" class="btn-brand" style="width: auto; padding: 9px 18px;">Create creative</button>
+    </form>
+    {% endif %}
+
+    {% if summaries %}
+    <div style="background: #fff; border: 1px solid var(--border); border-radius: var(--radius-xl); overflow-x: auto;">
+        <table style="width: 100%; border-collapse: collapse; font-size: 0.8125rem;">
+            <thead>
+                <tr style="text-align: left; font-size: 0.6875rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary);">
+                    <th style="padding: 10px 14px;">Creative</th>
+                    <th style="padding: 10px 14px;">Languages</th>
+                    <th style="padding: 10px 14px;">Formats</th>
+                    <th style="padding: 10px 14px;">Used on</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for s in summaries %}
+                <tr style="border-top: 1px solid var(--neutral-100); color: var(--text-secondary); vertical-align: middle;">
+                    <td style="padding: 10px 14px;">
+                        <a href="{% url 'ads:creative_detail' workspace_id=workspace.id creative_id=s.creative.id %}" style="display: flex; align-items: center; gap: 12px; color: var(--text-primary); text-decoration: none;">
+                            {% if s.cover %}{% include "ads/_creative_thumb.html" with media=s.cover small=True %}{% else %}<span class="cr-thumb small" aria-hidden="true"></span>{% endif %}
+                            <span style="min-width: 0; max-width: min(30rem, 24vw); overflow-wrap: anywhere;">
+                                <span style="font-weight: 600;">{{ s.creative.name }}</span>
+                                {% if s.creative.notes %}<span style="display: block; max-width: 44ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.75rem; color: var(--text-secondary);">{{ s.creative.notes }}</span>{% endif %}
+                            </span>
+                        </a>
+                    </td>
+                    <td style="padding: 10px 14px;">
+                        {% for version in s.versions %}<span class="cr-chip cr-status-{{ version.code }}" style="margin-right: 4px;">{{ version.label }}{% if version.code != "draft" %} · {{ version.status|lower }}{% endif %}</span>{% empty %}<span>No version yet</span>{% endfor %}
+                    </td>
+                    <td style="padding: 10px 14px;">{% if s.formats %}{{ s.formats|join:" · " }}{% elif s.files %}{{ s.files }} file{{ s.files|pluralize }}{% else %}No files{% endif %}</td>
+                    <td style="padding: 10px 14px; white-space: nowrap;">{% if s.lines %}{{ s.lines }} line{{ s.lines|pluralize }} in {{ s.plans }} plan{{ s.plans|pluralize }}{% else %}Not on a line yet{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div style="max-width: 62ch; padding: 20px 4px; font-size: 0.9375rem; line-height: 1.55; color: var(--text-secondary);">
+        <p style="font-weight: 600; color: var(--text-primary);">No creatives yet.</p>
+        <p style="margin-top: 6px;">A creative is one ad idea, a “Sujet” in the media plans, such as Keyvisual. It holds the text and the pictures or videos once per language, and each file in the formats it should run in. A plan line then uses one or several creatives.</p>
+        {% if can_edit %}<p style="margin-top: 6px;">Name the first one above to start.</p>{% endif %}
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

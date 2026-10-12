@@ -221,9 +221,11 @@
 
     function linkLabel(row) {
         if (!row.link) return '';
+        // A line pushed to Google Ads stands for one campaign per language; the cell names the first.
+        var more = row.linked_campaigns > 1 ? ' + ' + (row.linked_campaigns - 1) + ' more' : '';
         var options = config.linkOptions[row.ad_account] || [];
-        for (var i = 0; i < options.length; i++) if (options[i].value === row.link) return options[i].label;
-        return row.link;
+        for (var i = 0; i < options.length; i++) if (options[i].value === row.link) return options[i].label + more;
+        return row.link + more;
     }
 
     function sumCalc(values) {
@@ -446,6 +448,15 @@
         }, extra || {});
     }
 
+    // A language's amount is the most its ad set may spend of the line's cost,
+    // so one above the cost is a slip. In words; '' when nothing is off.
+    function languageGap(row) {
+        var cost = Number(row.budget || 0);
+        // Without a cost yet there is nothing to be above.
+        var over = !cost ? [] : (row.language_split || []).filter(function (item) { return item.amount !== null && item.amount > cost + 0.004; });
+        return over.length ? 'cap above the cost: ' + over.map(function (item) { return config.languages[item.code] || item.code; }).join(', ') : '';
+    }
+
     function plannedColumn(title, field, width, digits, total, help) {
         return numberColumn(title, field, width, digits, {
             headerTooltip: help,
@@ -464,6 +475,8 @@
             bottomCalcFormatter: function (cell) { return number(cell.getValue(), digits); },
         });
     }
+
+    var REVIEW_STATES = { draft: 'draft', changes_requested: 'changes requested', in_review: 'with the client', approved: 'approved' };
 
     var narrow = gridEl.clientWidth < 640;
     var columns = [];
@@ -509,7 +522,40 @@
                 textColumn('Position', 'position', 84),
                 longTextColumn('Targeting', 'targeting', 170),
                 textColumn('Format', 'format', 116),
-                textColumn('Creative', 'creative', 128),
+                {
+                    // The sheet's "Sujets" cell. Once creatives from the library
+                    // are on the line it shows those, with how far each is with
+                    // the client; until then, the text as it was written.
+                    title: 'Creative',
+                    field: 'creative',
+                    width: 190,
+                    cssClass: 'ap-clip ap-pick',
+                    headerTooltip: 'The creatives that run on this line. Double-click, press F2 or type to choose them from the library and to see them.',
+                    formatter: function (cell) {
+                        var row = cell.getRow().getData();
+                        var list = row.creatives || [];
+                        if (!list.length) {
+                            return cell.getValue() ? '<span class="ap-unlinked" title="Text from the plan; no creative from the library is on this line yet">' + escapeHtml(cell.getValue()) + '</span>' : '';
+                        }
+                        return list.map(function (creative) {
+                            var gap = creative.empty ? 'no version yet' : creative.missing.length ? 'no ' + creative.missing.join(', ') : '';
+                            // Approved by the client, or how far from it.
+                            var state = creative.empty ? '' : REVIEW_STATES[creative.state] || '';
+                            return escapeHtml(creative.name)
+                                + (state ? ' <span class="ap-state ' + creative.state + '">' + state + '</span>' : '')
+                                + (gap ? ' <span class="ap-gap">(' + escapeHtml(gap) + ')</span>' : '');
+                        }).join(', ');
+                    },
+                    tooltip: function (event, cell) {
+                        var list = cell.getRow().getData().creatives || [];
+                        if (!list.length) return cell.getValue() ? cell.getValue() + ' (text from the plan, not linked to the library)' : '';
+                        return list.map(function (creative) {
+                            return creative.name + (creative.empty ? ': no version yet' : ': ' + (REVIEW_STATES[creative.state] || '')
+                                + (creative.missing.length ? ', no version in ' + creative.missing.join(', ') : ''));
+                        }).join('\n');
+                    },
+                    cellDblClick: function (event, cell) { openCreatives(cell.getRow()); },
+                },
             ],
         },
         { title: 'Flight', columns: [dateColumn('Start', 'start_date'), dateColumn('End', 'end_date')] },
@@ -550,6 +596,41 @@
         {
             title: 'Platform',
             columns: [
+                {
+                    // What the campaign is for, in the platform's terms.
+                    title: 'Objective',
+                    field: 'objective',
+                    width: 124,
+                    headerTooltip: 'What the campaign is for on the platform: an objective on Meta, the campaign type (Search, Display, Video) on Google Ads. Needed to push a line.',
+                    editor: editable ? 'list' : false,
+                    // Typing narrows the list; what is typed is matched by the server ("lea" is Leads).
+                    editorParams: { values: config.objectives, autocomplete: true, freetext: true, listOnEmpty: true, allowEmpty: true, clearable: true },
+                    formatter: function (cell) { return escapeHtml(config.objectives[cell.getValue()] || cell.getValue() || ''); },
+                },
+                {
+                    // One ad set per language on the platform, each with its
+                    // own budget out of the line's cost.
+                    title: 'Languages',
+                    field: 'languages',
+                    width: 230,
+                    cssClass: 'ap-clip ap-pick',
+                    headerTooltip: 'The languages the line runs in: one ad set per language. An amount is the most that language may spend of the line’s cost. Double-click, press F2 or type to set them.',
+                    formatter: function (cell) {
+                        var row = cell.getRow().getData();
+                        var split = row.language_split || [];
+                        if (!split.length) return '';
+                        var text = split.map(function (item) {
+                            return escapeHtml(config.languages[item.code] || item.code) + (item.amount === null ? '' : ' ' + number(item.amount, item.amount % 1 ? 2 : 0));
+                        }).join(' / ');
+                        var gap = languageGap(row);
+                        return text + (gap ? ' <span class="ap-gap">(' + escapeHtml(gap) + ')</span>' : '');
+                    },
+                    tooltip: function (event, cell) {
+                        var gap = languageGap(cell.getRow().getData());
+                        return (cell.getValue() || '') + (gap ? ' (' + gap + ')' : '');
+                    },
+                    cellDblClick: function (event, cell) { openLanguages(cell.getRow()); },
+                },
                 {
                     title: 'Ad account',
                     field: 'ad_account',
@@ -652,35 +733,48 @@
         return wrap;
     }
 
-    function phaseInput(type, value, label, onChange) {
+    function phaseInput(type, value, label, onChange, nearby) {
         var input = el('input');
-        input.type = type;
-        input.value = isBlank(value) ? '' : value;
         input.setAttribute('aria-label', label);
         input.disabled = !editable;
-        // A date field reports a change for every part typed (day, month, year),
-        // each a "complete" date for a moment. Saving those wiped the stored
-        // date, so a date waits until typing has paused or the field is left.
-        var timer = null;
+        if (type === 'date') return phaseDate(input, value, onChange, nearby);
+        input.type = type;
+        input.value = isBlank(value) ? '' : value;
         var sent = input.value;
-        function commit() {
-            clearTimeout(timer);
+        input.addEventListener('change', function () {
             if (input.value === sent) return;
             sent = input.value;
             onChange(input.value, function (stored) { sent = isBlank(stored) ? '' : String(stored); });
-        }
-        if (type === 'date') {
-            input.addEventListener('change', function () { clearTimeout(timer); timer = setTimeout(commit, 900); });
-            input.addEventListener('keydown', function (event) {
-                if (event.key === 'Enter') { commit(); return; }
-                // Still typing: wait again. Moving between the day, month and year
-                // parts with Tab keeps the field, so a pending save is kept too.
-                if (timer) { clearTimeout(timer); timer = setTimeout(commit, 900); }
-            });
-            input.addEventListener('blur', commit);
-        } else {
-            input.addEventListener('change', commit);
-        }
+        });
+        return input;
+    }
+
+    // A phase's date is typed as text, 15.09.2025, like a line's. The
+    // browser's own date field showed mm/dd/yyyy in an English browser, was
+    // cut off when empty, took three Tab stops and reported half-typed dates.
+    function phaseDate(input, value, onChange, nearby) {
+        var stored = isBlank(value) ? '' : String(value);
+        input.type = 'text';
+        input.className = 'ap-ph-date';
+        input.placeholder = 'dd.mm.yyyy';
+        input.autocomplete = 'off';
+        input.value = formatDate(stored);
+        function show(iso) { stored = isBlank(iso) ? '' : String(iso); input.value = formatDate(stored); }
+        input.addEventListener('change', function () {
+            // A date typed without a year belongs to the year the phase is in.
+            var near = stored || (nearby && nearby()) || '';
+            var typed = parseDate(input.value, near ? +String(near).slice(0, 4) : new Date().getFullYear());
+            if (typed === null) { fieldError(input, NOT_A_DATE); return; }
+            fieldError(input, '');
+            if (typed === stored) { show(stored); return; }
+            show(typed);
+            onChange(typed, show);
+        });
+        input.addEventListener('keydown', function (event) {
+            if (event.key !== 'Escape') return;
+            show(stored);
+            fieldError(input, '');
+        });
         return input;
     }
 
@@ -712,6 +806,25 @@
         input.addEventListener('input', fit);
     }
 
+    var namesTimer = null;
+    function schedulePhaseNames() {
+        clearTimeout(namesTimer);
+        namesTimer = setTimeout(alignPhaseNames, 0);
+    }
+    function alignPhaseNames() {
+        var ruler = el('span', 'ap-measure');
+        document.body.appendChild(ruler);
+        var widest = 0;
+        gridEl.querySelectorAll('.ap-ph .ap-ph-name').forEach(function (node) {
+            ruler.textContent = (node.value !== undefined ? node.value : node.textContent) || 'Phase';
+            widest = Math.max(widest, ruler.offsetWidth);
+            // A name longer than the field is still readable on hover.
+            if (node.value !== undefined) node.title = node.value;
+        });
+        document.body.removeChild(ruler);
+        gridEl.style.setProperty('--ap-ph-name', Math.min(Math.max(widest + 20, 80), 360) + 'px');
+    }
+
     // The grid builds a heading again whenever it likes (a phase is collapsed
     // or opened, lines are regrouped), and a new heading starts with dashes.
     // Whatever built it, its figures are filled in straight after.
@@ -727,8 +840,11 @@
         scheduleFigures();
         if (!phase) {
             wrap.appendChild(el('span', 'ap-ph-name ap-ph-static', 'No phase'));
-            wrap.appendChild(figure('Planned', 'planned', store));
-            wrap.appendChild(figure('Delivered', 'actual', store));
+            schedulePhaseNames();
+            var loose = el('span', 'ap-ph-money');
+            loose.appendChild(figure('Planned', 'planned', store));
+            loose.appendChild(figure('Delivered', 'actual', store));
+            wrap.appendChild(loose);
             store.lines = el('span', 'ap-ph-count');
             wrap.appendChild(store.lines);
             phaseFigures[NO_PHASE] = store;
@@ -738,14 +854,17 @@
         var name = phaseInput('text', phase.name, 'Phase name', function (v, settle) { sendPhaseChange(phase, { name: v }, name, settle).then(relabel); });
         name.className = 'ap-ph-name';
         name.dataset.phase = phase.id;
-        fitToText(name, 'Phase', 'ap-measure');
+        // All phase names share one width, that of the longest, so the dates,
+        // budgets and figures of the phases stand under each other.
+        name.addEventListener('input', alignPhaseNames);
+        schedulePhaseNames();
         wrap.appendChild(name);
         // Buttons named after the phase follow a rename.
         var labelled = [];
         function relabel() { labelled.forEach(function (pair) { pair[0].setAttribute('aria-label', pair[1] + phase.name); }); }
 
-        var start = phaseInput('date', phase.start_date, 'Phase start', function (v, settle) { sendPhaseChange(phase, { start_date: v }, start, settle); });
-        var end = phaseInput('date', phase.end_date, 'Phase end', function (v, settle) { sendPhaseChange(phase, { end_date: v }, end, settle); });
+        var start = phaseInput('date', phase.start_date, 'Phase start, as 15.09.2025', function (v, settle) { sendPhaseChange(phase, { start_date: v }, start, settle); }, function () { return phase.end_date; });
+        var end = phaseInput('date', phase.end_date, 'Phase end, as 15.09.2025', function (v, settle) { sendPhaseChange(phase, { end_date: v }, end, settle); }, function () { return phase.start_date; });
         var dates = el('span', 'ap-ph-dates');
         dates.appendChild(start);
         dates.appendChild(document.createTextNode('–'));
@@ -757,11 +876,14 @@
         budget.step = '0.01';
         budget.placeholder = 'not set';
         budget.className = 'ap-ph-budget';
-        wrap.appendChild(field('Budget', budget));
-
-        wrap.appendChild(figure('Planned', 'planned', store));
-        wrap.appendChild(figure('Unallocated', 'left', store));
-        wrap.appendChild(figure('Delivered', 'actual', store));
+        // The money of a phase stays together: on the heading's first line
+        // where there is room, otherwise as a second line of its own.
+        var sums = el('span', 'ap-ph-money');
+        sums.appendChild(field('Budget', budget));
+        sums.appendChild(figure('Planned', 'planned', store));
+        sums.appendChild(figure('Unallocated', 'left', store));
+        sums.appendChild(figure('Delivered', 'actual', store));
+        wrap.appendChild(sums);
         store.lines = el('span', 'ap-ph-count');
 
         if (editable) {
@@ -840,16 +962,19 @@
             var own = rows.filter(function (row) { return (row.phase || '') + '|' + (row.section || '') === key; });
             if (own.length) sectionFigures[key].textContent = own.length + (own.length === 1 ? ' line' : ' lines') + ' · ' + money(totals(own).planned);
         });
+        // A figure is shown on every phase or on none, so the headings keep
+        // the same columns: "Unallocated" once any phase has a budget,
+        // "Delivered" once any line is linked. A row of dashes says nothing.
+        var anyBudget = phases.some(function (phase) { return !isBlank(phase.budget); });
+        var anyActual = rows.some(function (row) { return !isBlank(row.actual); });
         Object.keys(phaseFigures).forEach(function (id) {
             var store = phaseFigures[id];
             var phase = phaseById(id);
             var sums = totals(rows.filter(function (row) { return (row.phase || NO_PHASE) === id; }));
             store.planned.textContent = money(sums.planned);
             store.actual.textContent = sums.anyActual ? money(sums.actual) : '–';
-            // Shown only once a line of the phase is linked; a row of dashes says nothing.
-            store.actual.parentNode.hidden = !sums.anyActual;
-            // "Left" needs a budget to be left of.
-            if (store.left) store.left.parentNode.hidden = !phase || isBlank(phase.budget);
+            store.actual.parentNode.hidden = !anyActual;
+            if (store.left) store.left.parentNode.hidden = !anyBudget;
             store.lines.textContent = sums.lines + (sums.lines === 1 ? ' line' : ' lines');
             if (store.left) {
                 var left = phase && !isBlank(phase.budget) ? phase.budget - sums.planned : null;
@@ -948,6 +1073,12 @@
             }
         });
         if (items.length) items.push(null);
+        items.push({ label: 'Creatives…', run: function () { openCreatives(row); } });
+        var onGoogle = (config.accountPlatforms || {})[data.ad_account] === 'google';
+        items.push({ label: onGoogle ? 'Push to Google Ads…' : 'Push to Meta…', run: function () { openPush(row); } });
+        // Only where there is a campaign to read, and only Meta's can be read back so far.
+        if (data.link && !onGoogle) items.push({ label: 'Sync from Meta', run: function () { pullFromMeta(row); } });
+        items.push(null);
         items.push({
             label: 'Delete line' + (data.name ? ' “' + (data.name.length > 34 ? data.name.slice(0, 33) + '…' : data.name) + '”' : ''),
             danger: true,
@@ -1166,11 +1297,11 @@
     // ------------------------------------------------------------------
 
     var EDIT_FIELDS = ['phase', 'section', 'name', 'kpi', 'publisher', 'position', 'targeting', 'format', 'creative',
-        'start_date', 'end_date', 'planned_cpm', 'budget', 'ad_account', 'link', 'notes'];
+        'start_date', 'end_date', 'planned_cpm', 'budget', 'objective', 'languages', 'ad_account', 'link', 'notes'];
     var FIELD_TITLES = {
         phase: 'Phase', section: 'Section', name: 'Name', kpi: 'KPI', publisher: 'Publisher', position: 'Position',
         targeting: 'Targeting', format: 'Format', creative: 'Creative', start_date: 'Start', end_date: 'End',
-        planned_cpm: 'CPM', budget: 'Cost', volume: 'Volume', ad_account: 'Ad account', link: 'Linked to', notes: 'Notes',
+        planned_cpm: 'CPM', budget: 'Cost', volume: 'Volume', objective: 'Objective', languages: 'Languages', ad_account: 'Ad account', link: 'Linked to', notes: 'Notes',
     };
     var undoStack = [];
     var redoStack = [];
@@ -1580,6 +1711,612 @@
     }
 
     // ------------------------------------------------------------------
+    // Creatives of a line: ticked from the workspace's library. Every tick
+    // is stored at once and is a step to undo.
+    // ------------------------------------------------------------------
+
+    var creativesEl = document.getElementById('ap-creatives');
+
+    function sendCreatives(id, ids) {
+        return api('PUT', config.rowsUrl + id + '/creatives/', { creatives: ids }).then(function (data) {
+            known[id] = Object.assign({}, data.row);
+            var row = table.getRow(id);
+            if (row) { toShow[id] = { row: row, data: data.row }; showAnswers(); }
+            return data.row;
+        });
+    }
+
+    function openCreatives(row) {
+        if (!creativesEl || !editable) return;
+        var data = row.getData();
+        var id = data.id;
+        var anchor = row.getCell('creative') && row.getCell('creative').getElement().offsetParent
+            ? row.getCell('creative').getElement() : row.getCell('name').getElement();
+        creativesEl.textContent = '';
+        creativesEl.appendChild(el('p', 'ap-cols-note', 'Loading creatives…'));
+        showLayer(creativesEl);
+        placeBelow(creativesEl, anchor);
+        api('GET', config.rowsUrl + id + '/creatives/').then(function (answer) {
+            var chosen = (table.getRow(id).getData().creatives || []).map(function (creative) { return creative.id; });
+            creativesEl.textContent = '';
+            var title = el('p', 'ap-pick-title', 'Creatives on ' + (data.name ? '“' + (data.name.length > 40 ? data.name.slice(0, 39) + '…' : data.name) + '”' : 'this line'));
+            creativesEl.appendChild(title);
+            if (answer.text && !chosen.length) {
+                creativesEl.appendChild(el('p', 'ap-cols-note', 'The plan says “' + answer.text + '”. Tick the creatives that stands for; matching names are marked.'));
+            }
+            if (!answer.creatives.length && !answer.unmatched.length) {
+                creativesEl.appendChild(el('p', 'ap-cols-note', 'The library has no creatives yet. A creative holds the text and files of one ad idea per language.'));
+            }
+
+            function store(after, label, box) {
+                var before = chosen.slice();
+                chosen = after.slice();
+                return sendCreatives(id, after).then(function () {
+                    record({
+                        label: label,
+                        undo: function () { return sendCreatives(id, before); },
+                        redo: function () { return sendCreatives(id, after); },
+                    });
+                }).catch(function (error) {
+                    chosen = before;
+                    if (box) box.checked = !box.checked;
+                    reportFailure(error);
+                });
+            }
+
+            var list = el('div', 'ap-pick-list');
+            // What is on the line first, then what the plan's text names.
+            var order = answer.creatives.slice().sort(function (a, b) {
+                function rank(c) { return chosen.indexOf(c.id) !== -1 ? 0 : c.suggested ? 1 : 2; }
+                return rank(a) - rank(b);
+            });
+            order.forEach(function (creative) {
+                var item = el('div', 'ap-pick-item');
+                var label = el('label');
+                var box = el('input');
+                box.type = 'checkbox';
+                box.checked = chosen.indexOf(creative.id) !== -1;
+                box.addEventListener('change', function () {
+                    // In the order they were ticked: that is the order of the ads.
+                    var after = chosen.filter(function (c) { return c !== creative.id; });
+                    if (box.checked) after.push(creative.id);
+                    store(after, (box.checked ? 'adding “' : 'removal of “') + creative.name + (box.checked ? '” to a line' : '” from a line'), box);
+                });
+                label.appendChild(box);
+                var thumb = el('span', 'ap-pick-thumb');
+                if (creative.cover) {
+                    var img = el('img');
+                    img.src = creative.cover;
+                    img.alt = '';
+                    img.loading = 'lazy';
+                    thumb.appendChild(img);
+                }
+                label.appendChild(thumb);
+                var text = el('span', 'ap-pick-text');
+                text.appendChild(el('span', 'ap-pick-name', creative.name));
+                var meta = el('span', 'ap-pick-meta');
+                if (creative.versions.length) {
+                    creative.versions.forEach(function (version) {
+                        meta.appendChild(el('span', 'ap-state ' + version.state, version.label + ' ' + (REVIEW_STATES[version.state] || '')));
+                    });
+                    if (creative.formats.length) meta.appendChild(el('span', null, creative.formats.join(' · ')));
+                } else {
+                    meta.appendChild(el('span', null, 'no version yet'));
+                }
+                if (creative.suggested && !box.checked) meta.appendChild(el('span', 'ap-pick-hint', 'named in the plan'));
+                text.appendChild(meta);
+                label.appendChild(text);
+                item.appendChild(label);
+                // The creative itself is seen and changed on its own page.
+                var open = el('a', 'ap-pick-open', 'Open');
+                open.href = creative.url;
+                open.target = '_blank';
+                open.rel = 'noopener';
+                open.setAttribute('aria-label', 'Open ' + creative.name + ' in a new tab');
+                item.appendChild(open);
+                list.appendChild(item);
+            });
+            creativesEl.appendChild(list);
+
+            // Names in the plan's text that the library does not have yet.
+            answer.unmatched.forEach(function (name) {
+                var create = el('button', 'ap-btn ap-pick-create', 'Create “' + name + '” and put it on this line');
+                create.type = 'button';
+                create.addEventListener('click', function () {
+                    once(create, function () {
+                        var before = chosen.slice();
+                        return api('PUT', config.rowsUrl + id + '/creatives/', { creatives: before, create: [name] }).then(function (made) {
+                            known[id] = Object.assign({}, made.row);
+                            var after = made.row.creatives.map(function (creative) { return creative.id; });
+                            var line = table.getRow(id);
+                            if (line) { toShow[id] = { row: line, data: made.row }; showAnswers(); }
+                            record({
+                                label: 'new creative “' + name + '” on a line',
+                                undo: function () { return sendCreatives(id, before); },
+                                redo: function () { return sendCreatives(id, after); },
+                            });
+                            openCreatives(table.getRow(id));
+                        });
+                    });
+                });
+                creativesEl.appendChild(create);
+            });
+
+            var foot = el('div', 'ap-cols-foot');
+            var link = el('a', 'ap-btn', 'Open the creatives library');
+            link.href = config.creativesUrl;
+            foot.appendChild(link);
+            creativesEl.appendChild(foot);
+            placeBelow(creativesEl, anchor);
+            var first = creativesEl.querySelector('input, button, a');
+            if (first) first.focus();
+        }).catch(function (error) { hideLayer(creativesEl); reportFailure(error); });
+    }
+
+    // ------------------------------------------------------------------
+    // Push to Meta: shows what would be created for a line, then creates it,
+    // paused. Nothing is sent before the planner presses the button here.
+    // ------------------------------------------------------------------
+
+    var pushEl = document.getElementById('ap-push');
+
+    function openPush(row) {
+        if (!pushEl) return;
+        var id = row.getData().id;
+        var url = config.rowsUrl + id + '/push/';
+        var body = pushEl.querySelector('.ap-push-body');
+        var title = pushEl.querySelector('#ap-push-title');
+        if (title) title.textContent = (config.accountPlatforms || {})[row.getData().ad_account] === 'google' ? 'Push to Google Ads' : 'Push to Meta';
+        body.textContent = '';
+        body.appendChild(el('p', 'ap-push-note', 'Working out what a push would do…'));
+        if (!pushEl.open) pushEl.showModal();
+
+        function pair(list, term, value, mono) {
+            list.appendChild(el('dt', null, term));
+            list.appendChild(el('dd', mono ? 'ap-mono' : null, value));
+        }
+        // What happens to one thing: made new, changed (with what changes), or left alone.
+        var DOES = { create: 'New', update: 'Changed', keep: 'As it is' };
+        function does(action, changes) {
+            var cell = el('td', 'ap-push-does ' + action, DOES[action] || action);
+            (changes || []).forEach(function (text) { cell.appendChild(el('span', 'ap-push-change', text)); });
+            return cell;
+        }
+
+        function show(answer) {
+            var preview = answer.preview;
+            body.textContent = '';
+            var blocked = preview.blockers.length > 0;
+            var again = !!preview.existingCampaign;
+            var google = preview.platform === 'google';
+            var where = preview.platformName || 'Meta';
+            body.appendChild(el('p', 'ap-push-note', blocked
+                ? (again && !preview.work ? 'Nothing to push for this line right now. Nothing has been sent to ' + where + '.' : 'This line cannot be pushed ' + (again ? 'as it is' : 'yet') + '. Nothing has been sent to ' + where + '.')
+                : again
+                    ? 'This line is on ' + where + ' already, in “' + preview.account + '”. A push changes what differs and adds what is new; it never starts or stops anything. Nothing has been sent yet.'
+                    : 'This would be created in the ' + (google ? 'Google Ads account' : 'ad account') + ' “' + preview.account + '”, all of it paused. Nothing has been sent yet.'));
+            if (blocked) {
+                body.appendChild(el('h3', 'ap-push-h ap-over', again && !preview.work ? 'Why' : 'To do first'));
+                var todo = el('ul', 'ap-push-list ap-push-blockers');
+                preview.blockers.forEach(function (text) { todo.appendChild(el('li', null, text)); });
+                body.appendChild(todo);
+            }
+            if (google) showCampaigns(preview); else showCampaign(preview, again);
+            finish(answer, preview, blocked, again, where);
+        }
+
+        // Google Ads: one campaign per language, each with a budget per day.
+        function showCampaigns(preview) {
+            var count = preview.campaigns.length;
+            body.appendChild(el('h3', 'ap-push-h', count === 1 ? '1 campaign' : count ? count + ' campaigns, one per language' : 'No campaigns'));
+            var about = el('dl', 'ap-push-dl');
+            pair(about, 'Type', preview.type || '–');
+            pair(about, 'Shown in', preview.country);
+            pair(about, 'Political advertising in the EU', 'Declared as none, because the campaigns are aimed at ' + preview.country + ' only');
+            body.appendChild(about);
+            if (!count) return;
+            var wrap = el('div', 'ap-push-table');
+            var list = el('table');
+            var head = list.createTHead().insertRow();
+            ['Language', 'Name', 'Budget a day', 'Runs', 'This push'].forEach(function (title) { head.appendChild(el('th', null, title)); });
+            var rows = list.createTBody();
+            preview.campaigns.forEach(function (item) {
+                var line = rows.insertRow();
+                line.appendChild(el('td', null, item.language));
+                line.appendChild(el('td', 'ap-mono', item.name));
+                var daily = el('td', 'ap-mono ap-push-num', item.daily === null ? '–' : money(item.daily));
+                // Where the daily figure comes from: this language's share of the cost, over the days it runs.
+                if (item.total !== null && item.days) daily.appendChild(el('span', 'ap-push-change', money(item.total) + ' over ' + item.days + (item.days === 1 ? ' day' : ' days')));
+                line.appendChild(daily);
+                var runs = el('td', 'ap-push-num', item.start && item.end ? item.start + ' to' : '–');
+                if (item.start && item.end) runs.appendChild(el('span', 'ap-push-change', item.end));
+                line.appendChild(runs);
+                line.appendChild(does(item.action, item.action === 'create' ? ['paused'] : item.changes));
+            });
+            wrap.appendChild(list);
+            body.appendChild(wrap);
+        }
+
+        function showCampaign(preview, again) {
+            body.appendChild(el('h3', 'ap-push-h', 'Campaign' + (again ? ': ' + (DOES[preview.campaign.action] || '').toLowerCase() : '')));
+            var campaign = el('dl', 'ap-push-dl');
+            pair(campaign, 'Name', preview.campaign.name || '–', true);
+            pair(campaign, 'Objective', preview.campaign.objective || '–');
+            pair(campaign, 'Lifetime budget', preview.campaign.budget === null ? '–' : preview.currency + ' ' + money(preview.campaign.budget));
+            pair(campaign, 'Special ad categories', preview.campaign.categories.length ? preview.campaign.categories.join(', ') + ' (' + preview.campaign.country + ')' : 'None declared');
+            if (!again) pair(campaign, 'Status', 'Paused');
+            if (preview.campaign.changes.length) pair(campaign, 'Changes', preview.campaign.changes.join('; '));
+            body.appendChild(campaign);
+
+            body.appendChild(el('h3', 'ap-push-h', preview.adsets.length === 1 ? '1 ad set' : preview.adsets.length ? preview.adsets.length + ' ad sets' : 'No ad sets'));
+            // Said where the ad sets would be, not among the notes: a campaign
+            // without ad sets looks unfinished in the ads manager.
+            if (preview.noAdsets) body.appendChild(el('p', 'ap-push-warn', preview.noAdsets));
+            if (preview.adsets.length) {
+                var wrap = el('div', 'ap-push-table');
+                var sets = el('table');
+                var head = sets.createTHead().insertRow();
+                ['Language', 'Name', 'Spend cap', 'Runs', 'Optimised for', 'This push'].forEach(function (title) { head.appendChild(el('th', null, title)); });
+                var rows = sets.createTBody();
+                preview.adsets.forEach(function (adset) {
+                    var line = rows.insertRow();
+                    line.appendChild(el('td', null, adset.language + ' in ' + adset.country));
+                    line.appendChild(el('td', 'ap-mono', adset.name));
+                    line.appendChild(el('td', 'ap-mono', adset.cap === null ? 'none' : money(adset.cap)));
+                    line.appendChild(el('td', null, adset.start + ' to ' + adset.end));
+                    line.appendChild(el('td', null, adset.goal + (adset.page ? ' for page ' + adset.page : '')));
+                    line.appendChild(does(adset.action, adset.changes));
+                });
+                wrap.appendChild(sets);
+                body.appendChild(wrap);
+            }
+
+            // One ad per approved creative and language; the others are named with what they wait for.
+            if (preview.ads.length || preview.notReady.length) {
+                body.appendChild(el('h3', 'ap-push-h', preview.ads.length === 1 ? '1 ad' : preview.ads.length + ' ads'));
+                if (preview.ads.length) {
+                    var adWrap = el('div', 'ap-push-table');
+                    var ads = el('table');
+                    var adHead = ads.createTHead().insertRow();
+                    ['Language', 'Creative', 'Ad name', 'Pictures', 'This push'].forEach(function (title) { adHead.appendChild(el('th', null, title)); });
+                    var adRows = ads.createTBody();
+                    preview.ads.forEach(function (ad) {
+                        var line = adRows.insertRow();
+                        line.appendChild(el('td', null, ad.language));
+                        line.appendChild(el('td', null, ad.creative));
+                        line.appendChild(el('td', 'ap-mono', ad.name));
+                        line.appendChild(el('td', null, ad.formats.join(' · ') || '–'));
+                        line.appendChild(does(ad.action, ad.action === 'create' ? ['paused'] : []));
+                    });
+                    adWrap.appendChild(ads);
+                    body.appendChild(adWrap);
+                }
+                if (preview.notReady.length) {
+                    body.appendChild(el('p', 'ap-push-waiting', 'Not sent yet:'));
+                    var waiting = el('ul', 'ap-push-list');
+                    preview.notReady.forEach(function (item) { waiting.appendChild(el('li', null, '“' + item.creative + '” for ' + item.language + ' ' + item.reason + '.')); });
+                    body.appendChild(waiting);
+                }
+            }
+        }
+
+        // What every platform's preview ends with: notes, the connection, and the buttons.
+        function finish(answer, preview, blocked, again, where) {
+            var google = preview.platform === 'google';
+            if (preview.notes.length) {
+                var notes = el('ul', 'ap-push-list');
+                preview.notes.forEach(function (text) { notes.appendChild(el('li', null, text)); });
+                body.appendChild(notes);
+            }
+
+            // The planner's own Meta connection, which a political plan is pushed through.
+            if (preview.own && (preview.own.needed || preview.own.connected)) {
+                var own = el('p', 'ap-push-own');
+                own.appendChild(el('span', null, !preview.own.connected ? 'Your own Meta account is not connected.'
+                    : (preview.own.usable ? 'Your Meta connection' : 'Your Meta connection has expired')
+                      + (preview.own.name ? ' (' + preview.own.name + ')' : '')
+                      + (preview.own.usable ? (preview.own.expires ? ' is valid until ' + preview.own.expires + '.' : ' is valid.') : '.')));
+                if (answer.canPush) {
+                    var connectLink = el('a', 'ap-btn ap-btn-small', preview.own.connected ? 'Reconnect' : 'Connect your Meta account');
+                    connectLink.href = answer.connectUrl;
+                    own.appendChild(connectLink);
+                    if (preview.own.connected) {
+                        var drop = el('button', 'ap-btn ap-btn-small', 'Disconnect');
+                        drop.type = 'button';
+                        drop.title = 'Forget your Meta login here. Campaigns already created stay as they are.';
+                        drop.addEventListener('click', function () {
+                            once(drop, function () { return api('POST', answer.disconnectUrl, {}).then(function () { return api('GET', url).then(show); }); });
+                        });
+                        own.appendChild(drop);
+                    }
+                }
+                body.appendChild(own);
+            }
+
+            var outcome = el('p', 'ap-push-outcome');
+            outcome.setAttribute('role', 'status');
+            body.appendChild(outcome);
+            var actions = el('div', 'ap-push-actions');
+            var close = el('button', 'ap-btn', 'Close');
+            close.type = 'button';
+            close.addEventListener('click', function () { pushEl.close(); });
+            actions.appendChild(close);
+            if (again && !google && row.getData().link) {
+                var take = el('button', 'ap-btn', 'Sync from Meta instead');
+                take.type = 'button';
+                take.title = 'Take over the budget, dates and caps as they stand on Meta, instead of sending the plan’s';
+                take.addEventListener('click', function () { pushEl.close(); pullFromMeta(table.getRow(id)); });
+                actions.appendChild(take);
+            }
+            if (!blocked && answer.canPush) {
+                // Google checks changes too; Meta only a campaign that does not exist yet.
+                if (!again || google) {
+                    var check = el('button', 'ap-btn', 'Check with ' + (google ? 'Google' : 'Meta'));
+                    check.type = 'button';
+                    check.title = where + ' checks this and creates nothing';
+                    check.addEventListener('click', function () {
+                        outcome.className = 'ap-push-outcome';
+                        outcome.textContent = 'Asking ' + where + '…';
+                        once(check, function () {
+                            return api('POST', url, { action: 'check' }).then(function (result) {
+                                outcome.classList.toggle('ap-over', !!result.problem);
+                                outcome.textContent = result.problem ? where + ' would refuse this. ' + result.problem
+                                    : google ? 'Google Ads accepts this. Nothing was created or changed.'
+                                    : 'Meta accepts this campaign. Nothing was created. (Ad sets and ads can only be checked once their campaign exists.)';
+                            }, function (error) { outcome.textContent = ''; throw error; });
+                        });
+                    });
+                    actions.appendChild(check);
+                }
+                var go = el('button', 'btn-brand ap-push-go', (again ? 'Push the changes to ' : 'Create paused in ') + preview.account);
+                go.type = 'button';
+                go.addEventListener('click', function () {
+                    outcome.className = 'ap-push-outcome';
+                    outcome.textContent = again ? 'Pushing…' : 'Creating…';
+                    once(go, function () {
+                        return api('POST', url, { action: 'push' }).then(function (result) {
+                            known[id] = Object.assign({}, result.row);
+                            // Before the line is redrawn, so its Linked to cell can name the new campaign.
+                            if (result.linkOptions && result.row.ad_account) config.linkOptions[result.row.ad_account] = result.linkOptions;
+                            var line = table.getRow(id);
+                            if (line) { toShow[id] = { row: line, data: result.row }; showAnswers(); }
+                            done(result, again);
+                        }, function (error) { outcome.textContent = ''; throw error; });
+                    });
+                });
+                actions.appendChild(go);
+            } else if (!answer.canPush) {
+                outcome.textContent = 'You can look at this, but creating campaigns needs the right to push ads.';
+            }
+            body.appendChild(actions);
+            // Without scrolling: a tall preview is read from its top, not from its buttons.
+            (pushEl.querySelector('.ap-push-go') || close).focus({ preventScroll: true });
+            pushEl.scrollTop = 0;
+            body.scrollTop = 0;
+        }
+
+        function done(result, again) {
+            body.textContent = '';
+            if (result.platform === 'google') { doneGoogle(result, again); return; }
+            var setCount = Object.keys(result.adsets || {}).length;
+            var adCount = Object.keys(result.ads || {}).reduce(function (n, code) { return n + Object.keys(result.ads[code]).length; }, 0);
+            body.appendChild(el('p', 'ap-push-note' + (result.problem ? ' ap-over' : ''), result.problem
+                ? result.problem
+                : again
+                    ? 'Pushed to “' + result.account + '”. Whether the campaign runs or is paused was not touched.'
+                    : 'Created in “' + result.account + '”, paused. The line is now linked to the campaign.'));
+            var made = el('dl', 'ap-push-dl');
+            pair(made, 'Campaign', (result.campaign_id || '–') + (again ? (result.campaign_action === 'update' ? ' (changed)' : ' (as it was)') : ''), true);
+            Object.keys(result.adsets || {}).forEach(function (code) { pair(made, 'Ad set ' + (config.languages[code] || code), result.adsets[code], true); });
+            Object.keys(result.ads || {}).forEach(function (code) {
+                Object.keys(result.ads[code]).forEach(function (name) { pair(made, 'Ad ' + (config.languages[code] || code) + ', ' + name, result.ads[code][name], true); });
+            });
+            body.appendChild(made);
+            if (!result.problem && !again && !adCount) {
+                body.appendChild(el('p', setCount ? 'ap-push-note' : 'ap-push-warn', setCount
+                    ? 'There are no ads yet. Ads Manager shows a campaign without them with a placeholder such as “New Awareness Ad”; that is its own unpublished draft, not something created here.'
+                    : (result.noAdsets || 'No ad sets were created.') + ' Ads Manager shows the empty campaign with placeholders such as “New Engagement Ad Set” and default dates; those are its own unpublished drafts, not something created here.'));
+            }
+            var actions = el('div', 'ap-push-actions');
+            var link = el('a', 'ap-btn', 'Open in Ads Manager');
+            link.href = result.manager_url;
+            link.target = '_blank';
+            link.rel = 'noopener';
+            actions.appendChild(link);
+            var close = el('button', 'ap-btn', 'Close');
+            close.type = 'button';
+            close.addEventListener('click', function () { pushEl.close(); });
+            actions.appendChild(close);
+            body.appendChild(actions);
+            close.focus();
+        }
+
+        function doneGoogle(result, again) {
+            body.appendChild(el('p', 'ap-push-note' + (result.problem ? ' ap-over' : ''), result.problem
+                ? result.problem
+                : again
+                    ? 'Pushed to “' + result.account + '”. Whether the campaigns run or are paused was not touched.'
+                    : 'Created in “' + result.account + '”, paused and still empty. ' + (Object.keys(result.campaigns || {}).length === 1 ? 'The line is now linked to this campaign.' : 'The line is now linked to these campaigns and adds up what they deliver.')));
+            var made = el('dl', 'ap-push-dl');
+            Object.keys(result.campaigns || {}).forEach(function (code) { pair(made, 'Campaign ' + (config.languages[code] || code), result.campaigns[code], true); });
+            body.appendChild(made);
+            var actions = el('div', 'ap-push-actions');
+            var link = el('a', 'ap-btn', 'Open Google Ads');
+            link.href = result.manager_url;
+            link.target = '_blank';
+            link.rel = 'noopener';
+            actions.appendChild(link);
+            var close = el('button', 'ap-btn', 'Close');
+            close.type = 'button';
+            close.addEventListener('click', function () { pushEl.close(); });
+            actions.appendChild(close);
+            body.appendChild(actions);
+            close.focus();
+        }
+
+        api('GET', url).then(show).catch(function (error) { pushEl.close(); reportFailure(error); });
+    }
+
+    // Takes over, for a linked line, what the campaign on Meta now says:
+    // budget, flight and language caps. One step to undo.
+    function pullFromMeta(row) {
+        if (!row) return;
+        var id = row.getData().id;
+        var stop = notice('Reading the campaign from Meta…');
+        api('POST', config.rowsUrl + id + '/pull/', {}).then(function (answer) {
+            stop();
+            if (!answer.changes.length) { notice('Meta has this line as it is planned; nothing to take over.'); return; }
+            var before = known[id] || {};
+            var was = {};
+            var now = {};
+            EDIT_FIELDS.forEach(function (name) {
+                var a = isBlank(before[name]) ? '' : before[name];
+                var b = isBlank(answer.row[name]) ? '' : answer.row[name];
+                if (a !== b) { was[name] = a; now[name] = b; }
+            });
+            known[id] = Object.assign({}, answer.row);
+            var line = table.getRow(id);
+            if (line) { toShow[id] = { row: line, data: answer.row }; showAnswers(); }
+            record({
+                label: 'sync of a line from Meta',
+                undo: function () { return patchAll([{ id: id, before: was, after: now }], 'before'); },
+                redo: function () { return patchAll([{ id: id, before: was, after: now }], 'after'); },
+            });
+            notice('Taken over from Meta: ' + answer.changes.join('; ') + '.', { label: 'Undo', run: undo });
+        }).catch(function (error) { stop(); reportFailure(error); });
+    }
+
+    // ------------------------------------------------------------------
+    // Languages of a line: a language and its budget per row. Each language
+    // is an ad set on the platform. Every change is stored at once, as the
+    // cell's text, so it is undone like any other cell.
+    // ------------------------------------------------------------------
+
+    var languagesEl = document.getElementById('ap-languages');
+
+    function openLanguages(row) {
+        if (!languagesEl || !editable) return;
+        var id = row.getData().id;
+        // Looked up each time: storing a change redraws the line, and the
+        // panel would otherwise hang from a cell that is no longer there.
+        function anchor() {
+            var line = table.getRow(id);
+            if (!line) return gridEl;
+            var cell = line.getCell('languages');
+            return cell && cell.getElement().offsetParent ? cell.getElement() : line.getCell('name').getElement();
+        }
+        var codes = Object.keys(config.languages);
+        // Worked on here, sent whole: [{ code, amount as typed }].
+        var items = (row.getData().language_split || []).map(function (item) {
+            return { code: item.code, amount: item.amount === null ? '' : String(item.amount) };
+        });
+
+        // After the browser has moved the keyboard on (a change is reported
+        // while Tab is still under way), so the new place can be kept.
+        function redraw() { setTimeout(function () { render(false); }, 0); }
+
+        function send() {
+            var line = table.getRow(id);
+            if (!line) return;
+            var text = items.map(function (item) { return config.languages[item.code] + (item.amount === '' ? '' : ' ' + item.amount); }).join(' / ');
+            if (text === (line.getData().languages || '')) { redraw(); return; }
+            sendRowChange(line, { languages: text }, function () { render(false); }, 'change to Languages').then(function () { render(false); });
+        }
+
+        function render(focusLast) {
+            var line = table.getRow(id);
+            if (!line) { hideLayer(languagesEl); return; }
+            var data = line.getData();
+            var active = document.activeElement && languagesEl.contains(document.activeElement) ? document.activeElement.dataset.at : null;
+            languagesEl.textContent = '';
+            languagesEl.appendChild(el('p', 'ap-pick-title', 'Languages of ' + (data.name ? '“' + (data.name.length > 40 ? data.name.slice(0, 39) + '…' : data.name) + '”' : 'this line')));
+            // Google Ads has no ad sets: there each language is a campaign of its own, and the amount its budget.
+            var onGoogle = (config.accountPlatforms || {})[data.ad_account] === 'google';
+            languagesEl.appendChild(el('p', 'ap-cols-note', onGoogle ? 'On Google Ads each language becomes a campaign of its own.' : 'Each language becomes an ad set of the line’s campaign.'));
+            var list = el('div', 'ap-lang-list');
+            items.forEach(function (item, index) {
+                var line_ = el('div', 'ap-lang-row');
+                var select = el('select');
+                select.setAttribute('aria-label', 'Language');
+                select.dataset.at = 's' + index;
+                codes.forEach(function (code) {
+                    var taken = items.some(function (other, at) { return at !== index && other.code === code; });
+                    if (taken) return;
+                    var option = el('option', null, config.languages[code]);
+                    option.value = code;
+                    option.selected = code === item.code;
+                    select.appendChild(option);
+                });
+                select.addEventListener('change', function () { item.code = select.value; send(); });
+                var amount = el('input');
+                amount.type = 'text';
+                amount.inputMode = 'decimal';
+                amount.placeholder = onGoogle ? 'Even share' : 'No cap';
+                amount.value = item.amount === '' ? '' : number(item.amount, Number(item.amount) % 1 ? 2 : 0);
+                amount.setAttribute('aria-label', (onGoogle ? 'Budget for ' : 'Spend cap for ') + config.languages[item.code] + ' in ' + config.currency + ', optional');
+                amount.dataset.at = 'a' + index;
+                amount.addEventListener('change', function () {
+                    var typed = amount.value.replace(/[\s'’]/g, '').replace(',', '.');
+                    if (typed !== '' && !/^\d+(\.\d{1,2})?$/.test(typed)) { amount.setAttribute('aria-invalid', 'true'); return; }
+                    item.amount = typed;
+                    send();
+                });
+                amount.addEventListener('keydown', function (event) { if (event.key === 'Enter') { event.preventDefault(); amount.blur(); amount.focus(); } });
+                var remove = el('button', 'ap-iconbtn');
+                remove.type = 'button';
+                remove.setAttribute('aria-label', 'Remove ' + config.languages[item.code]);
+                remove.dataset.at = 'r' + index;
+                remove.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>';
+                remove.addEventListener('click', function () { items.splice(index, 1); send(); render(false); });
+                line_.appendChild(select);
+                line_.appendChild(amount);
+                line_.appendChild(el('span', 'ap-lang-cur', config.currency));
+                line_.appendChild(remove);
+                list.appendChild(line_);
+            });
+            languagesEl.appendChild(list);
+
+            var free = codes.filter(function (code) { return !items.some(function (item) { return item.code === code; }); });
+            var foot = el('div', 'ap-lang-foot');
+            if (free.length) {
+                var add = el('button', 'ap-btn ap-btn-small');
+                add.type = 'button';
+                add.appendChild(icon('plus'));
+                add.appendChild(document.createTextNode('Language'));
+                add.dataset.at = 'add';
+                add.addEventListener('click', function () {
+                    items.push({ code: free[0], amount: '' });
+                    send();
+                    render(true);
+                });
+                foot.appendChild(add);
+            }
+            languagesEl.appendChild(foot);
+            var cost = Number(data.budget || 0);
+            var over = !cost ? [] : items.filter(function (item) { return item.amount !== '' && Number(item.amount) > cost + 0.004; });
+            var total = el('p', 'ap-lang-total');
+            total.textContent = !items.length ? 'No language yet.'
+                : over.length ? (onGoogle ? 'An amount above the line’s cost of ' + money(cost) + ' would spend more than planned.' : 'A cap above the line’s cost of ' + money(cost) + ' caps nothing.')
+                : onGoogle ? 'An amount is that language’s budget for the whole flight. Languages without one share what is left of the line’s cost' + (cost ? ' of ' + money(cost) : '') + ' evenly.'
+                : (cost ? 'The line’s cost of ' + money(cost) + ' is' : 'The line’s cost will be') + ' the campaign’s budget, shared by its languages. A cap is the most one language may spend of it; leave it empty for no cap.';
+            total.classList.toggle('ap-over', over.length > 0);
+            languagesEl.appendChild(total);
+            placeBelow(languagesEl, anchor());
+            var target = focusLast ? languagesEl.querySelector('.ap-lang-row:last-child select')
+                : active ? languagesEl.querySelector('[data-at="' + active + '"]') : null;
+            // A control that is gone after the change (a removed row, a button
+            // no longer needed) hands the keyboard to the first one.
+            if (!target && active) target = languagesEl.querySelector('select, input, button');
+            if (target) target.focus();
+        }
+
+        showLayer(languagesEl);
+        render(false);
+        var first = languagesEl.querySelector('select, button');
+        if (first) first.focus();
+    }
+
+    // ------------------------------------------------------------------
     // Phases
     // ------------------------------------------------------------------
 
@@ -1883,6 +2620,13 @@
             moveSelection(selected.getRow().getData().id, selected.getField() || 'name', 0, event.shiftKey ? -1 : 1);
             return;
         }
+        // The Creative and Languages cells are not typed in: each opens its panel.
+        if (editable && (selected.getField() === 'creative' || selected.getField() === 'languages') && (event.key === 'F2' || event.key.length === 1)) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (selected.getField() === 'creative') openCreatives(selected.getRow()); else openLanguages(selected.getRow());
+            return;
+        }
         if (!editable || !selected.getField() || NOT_PASTED.indexOf(selected.getField()) !== -1) return;
         var typed = event.key.length === 1;
         if (event.key !== 'F2' && !typed) return;
@@ -1936,7 +2680,7 @@
         { title: 'Flight', columns: [['start_date', 'Start'], ['end_date', 'End']] },
         { title: 'Planned', columns: [['volume', 'Volume'], ['planned_cpm', 'CPM'], ['budget', 'Cost']] },
         { title: 'Delivered', columns: [['actual', 'Cost'], ['spent_share', '% of planned'], ['actual_impressions', 'Impressions'], ['actual_cpm', 'CPM'], ['actual_link_clicks', 'Link clicks']] },
-        { title: 'Platform', columns: [['ad_account', 'Ad account'], ['link', 'Linked to']] },
+        { title: 'Platform', columns: [['objective', 'Objective'], ['languages', 'Languages'], ['ad_account', 'Ad account'], ['link', 'Linked to']] },
         { title: 'Organise', columns: [['section', 'Section'], ['notes', 'Notes']] },
     ];
     var ALL_COLUMNS = [];
@@ -2362,7 +3106,31 @@
     var openButton = document.getElementById('ap-settings-open');
     var closeButton = document.getElementById('ap-settings-close');
     if (dialog && openButton) {
-        openButton.addEventListener('click', function () { dialog.showModal(); });
+        // The pages that can be advertised for are offered in the page fields.
+        // Asked once, when the settings are first opened.
+        var pagesAsked = false;
+        function offerPages() {
+            var list = document.getElementById('ap-pages');
+            if (pagesAsked || !list || !config.pagesUrl) return;
+            pagesAsked = true;
+            api('GET', config.pagesUrl).then(function (answer) {
+                var instagram = {};
+                answer.pages.forEach(function (page) {
+                    var option = el('option', null, page.name + (page.instagram_name ? ' · @' + page.instagram_name : ''));
+                    option.value = page.id;
+                    list.appendChild(option);
+                    instagram[page.id] = page.instagram;
+                });
+                // Picking a page brings its Instagram account along, unless one was typed.
+                dialog.querySelectorAll('input[list="ap-pages"]').forEach(function (input) {
+                    input.addEventListener('change', function () {
+                        var partner = dialog.querySelector('input[name="' + input.name.replace('page', 'instagram') + '"]');
+                        if (partner && !partner.value && instagram[input.value]) partner.value = instagram[input.value];
+                    });
+                });
+            }).catch(function () { pagesAsked = false; });
+        }
+        openButton.addEventListener('click', function () { dialog.showModal(); offerPages(); });
         if (closeButton) closeButton.addEventListener('click', function () { dialog.close(); });
         if (dialog.dataset.open) dialog.showModal();
     }

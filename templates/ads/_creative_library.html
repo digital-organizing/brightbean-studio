@@ -1,0 +1,22 @@
+{# The media library's pictures and videos, to add to one language version. Loaded into the dialog. #}
+<form class="cr-lib-search" hx-get="{% url 'ads:creative_library' workspace_id=workspace.id creative_id=version.creative_id version_id=version.id %}" hx-target="#cr-library-results" hx-select="#cr-library-results" hx-swap="outerHTML" hx-trigger="submit, input changed delay:300ms from:find input">
+    <input class="cr-input" type="search" name="q" value="{{ query }}" placeholder="Search the media library" aria-label="Search the media library">
+</form>
+{# Only this part is replaced by a search, so the search box keeps the keyboard. #}
+<div id="cr-library-results">
+{% if media %}
+<div class="cr-lib-grid">
+    {% for item in media %}
+    <button type="button" class="cr-lib-item" title="{{ item.filename }}"
+            hx-post="{% url 'ads:creative_assets' workspace_id=workspace.id creative_id=version.creative_id version_id=version.id %}"
+            hx-vals='{"media": "{{ item.id }}"}' hx-params="media"
+            hx-target="#cr-assets-{{ version.id }}" hx-swap="outerHTML" data-cr-close>
+        {% include "ads/_creative_thumb.html" with media=item %}
+        <span>{{ item.filename }}</span>
+    </button>
+    {% endfor %}
+</div>
+{% else %}
+<p style="padding: 16px 0; font-size: 0.875rem; color: var(--text-secondary);">{% if query %}Nothing in the media library matches “{{ query }}”.{% else %}The media library has no pictures or videos yet. Upload files to the version instead; they are stored in the library too.{% endif %}</p>
+{% endif %}
+</div>

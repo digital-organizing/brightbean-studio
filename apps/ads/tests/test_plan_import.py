@@ -191,11 +191,70 @@ def test_an_extra_language_column_and_a_non_cpm_price_are_kept_readable():
     (sheet,) = plan_import.parse_workbook(buffer)
     fields = sheet.lines[0].fields
 
-    assert fields["targeting"] == "Age: 45+\nSprache: DE/FR"
+    # The "Sprache" column fills the grid's language column instead of the targeting.
+    assert (fields["targeting"], fields["languages"]) == ("Age: 45+", "DE / FR")
     # A click price in the CPM column would make the derived volume nonsense.
     assert "planned_cpm" not in fields and fields["notes"] == "CPC: 1.5"
     assert (fields["start_date"], fields["budget"]) == ("2023-12-11", "7500.00")
     assert (sheet.start_date, sheet.end_date) == ("2023-12-11", "2024-01-07")  # from the lines; no Laufzeit
+
+
+def test_headings_that_only_stand_over_tables_are_phases_and_header_remarks_are_kept(workspace):
+    wb = Workbook()
+    ws = wb.active
+    header = [
+        "Name",
+        "KPI",
+        "Publisher",
+        "Targeting",
+        "Format",
+        "Sprachen",
+        "Sujets",
+        "Startdatum",
+        "Enddatum",
+        "Kosten",
+    ]
+    for row in [
+        ["Kampagne:", "Sammelphase"],
+        ["Budget:", 40000, "inkl. Mwst", "Übertrag Fr. 10'000"],
+        [None, None, None, "Kantonstargeting:"],
+        [None, None, None, " BL, SO, LU"],
+        ["Testphase"],
+        header,
+        [
+            "fb-ig_leadads",
+            "CPA",
+            "Meta",
+            "Kantonstargeting",
+            "Lead Ads",
+            "DE/FR/IT",
+            "Keyvisual",
+            "03.06.2025",
+            "03.08.2025",
+            15000,
+        ],
+        ["Welle 2"],
+        header,
+        ["fb-ig_leadads_2", "CPA", "Meta", "Open", "Lead Ads", "DE/FR", "Keyvisual", "06.10.2025", "30.11.2025", 10000],
+    ]:
+        ws.append(row)
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    buffer.seek(0)
+
+    (sheet,) = plan_import.parse_workbook(buffer)
+
+    # With no heading above them, the tables' own headings are the phases.
+    assert sheet.phases == ["Testphase", "Welle 2"]
+    assert [(line.phase, line.section, line.fields["languages"]) for line in sheet.lines] == [
+        ("Testphase", "", "DE / FR / IT"),
+        ("Welle 2", "", "DE / FR"),
+    ]
+    # "inkl. Mwst" beside the budget is a remark, not the sheet's totals row.
+    assert sheet.budget == "40000.00"
+    assert sheet.notes == "Budget: inkl. Mwst; Übertrag Fr. 10'000\nKantonstargeting: BL, SO, LU"
+    plan = plan_import.create_plan(workspace, sheet, currency="CHF")
+    assert plan.notes == sheet.notes and plan.phases.count() == 2
 
 
 def test_several_sheets_are_variants_named_after_their_sheet():

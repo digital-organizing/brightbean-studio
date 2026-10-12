@@ -445,6 +445,10 @@ _META_CREDENTIALS = {
     # controls the permission and business-asset selection through this config.
     "config_id": env("PLATFORM_FACEBOOK_CONFIG_ID", default=""),
 }
+# Facebook Login for Business only: the configuration whose permissions a
+# person grants when connecting their own account for political ad pushes
+# (ads_management, ads_read, business_management). Unset for classic login.
+PLATFORM_FACEBOOK_ADS_CONFIG_ID = env("PLATFORM_FACEBOOK_ADS_CONFIG_ID", default="")
 _GOOGLE_CREDENTIALS = {
     "client_id": env("PLATFORM_GOOGLE_CLIENT_ID", default=""),
     "client_secret": env("PLATFORM_GOOGLE_CLIENT_SECRET", default=""),

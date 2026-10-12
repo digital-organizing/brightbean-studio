@@ -133,15 +133,15 @@
     #ads-plan-grid .tabulator-row:hover .tabulator-row-handle-bar { background: var(--text-secondary); }
     .ap-ph { position: sticky; left: 32px; display: inline-flex; align-items: center; gap: 2px 10px; flex-wrap: wrap; box-sizing: border-box; max-width: calc(var(--ap-view, 100vw) - 40px); min-height: 44px; padding: 6px 12px 6px 0; vertical-align: top; }
     :is(.ap-ph, .ap-sec) input { font: inherit; color: var(--text-primary); background: transparent; border: 1px solid transparent; border-radius: var(--radius-md); padding: 4px 6px; }
-    .ap-ph .ap-ph-name { max-width: 100%; font-size: 0.875rem; font-weight: 600; }
+    .ap-ph .ap-ph-name { box-sizing: border-box; width: var(--ap-ph-name, 12rem); max-width: 100%; font-size: 0.875rem; font-weight: 600; }
+    .ap-ph span.ap-ph-name { display: inline-block; }
     .ap-measure { position: absolute; visibility: hidden; white-space: pre; font-size: 0.875rem; font-weight: 600; }
     .ap-ph span.ap-ph-name { padding: 4px 0; }
     :is(.ap-ph, .ap-sec) input:hover:not(:disabled) { border-color: var(--border); background: #fff; }
     :is(.ap-ph, .ap-sec) input:focus-visible { outline: 2px solid var(--primary); outline-offset: 0; background: #fff; }
     :is(.ap-ph, .ap-sec) input::placeholder { color: var(--text-tertiary); }
     .ap-ph-dates { display: inline-flex; align-items: center; gap: 2px; color: var(--text-tertiary); }
-    .ap-ph input[type="date"] { width: 6.6rem; padding-inline: 2px; }
-    .ap-ph input[type="date"]::-webkit-calendar-picker-indicator { margin-inline-start: 0; padding: 0; }
+    .ap-ph .ap-ph-date { width: 5.9rem; text-align: center; font-variant-numeric: tabular-nums; }
     .ap-ph-field { display: inline-flex; align-items: center; gap: 4px; }
     #ads-plan-grid .tabulator-row.tabulator-group span { margin-left: 0; }
     #ads-plan-grid .tabulator-row.tabulator-group span.ap-ph-label,
@@ -156,7 +156,19 @@
     .ap-ph-label { font-size: 0.75rem; color: var(--text-secondary); }
     .ap-ph-value { font-weight: 500; }
     .ap-ph-budget { width: 5.5rem; text-align: right; font-family: var(--font-mono) !important; }
+    /* No stepper arrows: an amount is typed, and they crowded the figure. */
+    .ap-ph-budget { -moz-appearance: textfield; appearance: textfield; }
+    .ap-ph-budget::-webkit-inner-spin-button, .ap-ph-budget::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
     .ap-ph-figure { display: inline-flex; align-items: baseline; gap: 6px; }
+    /* Amounts of different lengths end at the same place in every phase. */
+    .ap-ph-figure .ap-ph-value { display: inline-block; min-width: 5rem; text-align: right; }
+    /* The name, dates and buttons of a phase come first; its money follows
+       as one block, which moves to a second line as a whole when it must. */
+    .ap-ph > .ap-ph-name { order: 1; }
+    .ap-ph > .ap-ph-dates { order: 2; }
+    .ap-ph > .ap-ph-actions { order: 3; }
+    .ap-ph > .ap-ph-money { order: 4; display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; }
+    .ap-ph > .ap-ph-error { order: 6; }
     .ap-ph-value { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 0.8125rem; color: var(--text-primary); }
     .ap-ph-value.ap-over { color: var(--error-700); font-weight: 700; }
     .ap-ph-count { font-size: 0.75rem; color: var(--text-secondary); }
@@ -183,6 +195,78 @@
     .ap-cols-group legend { padding: 0; margin-bottom: 4px; font-size: 0.6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-secondary); }
     .ap-cols-group label { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 0.8125rem; color: var(--text-primary); cursor: pointer; }
     .ap-cols-group input { width: 15px; height: 15px; accent-color: var(--primary); }
+    .ap-dialog.ap-push { width: min(760px, 94vw); max-height: 88vh; padding: 20px; overflow-y: auto; }
+    .ap-push h2 { font-size: 1rem; font-weight: 600; color: var(--text-primary); }
+    .ap-push-note { margin-top: 6px; max-width: 70ch; font-size: 0.875rem; line-height: 1.5; color: var(--text-secondary); }
+    .ap-push-note.ap-over, .ap-push-h.ap-over, .ap-push-outcome.ap-over { color: var(--error-700); font-weight: 600; }
+    .ap-push-h { margin: 18px 0 6px; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); }
+    .ap-push-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; font-size: 0.8125rem; }
+    .ap-push-dl dt { color: var(--text-secondary); }
+    .ap-push-dl dd { margin: 0; color: var(--text-primary); overflow-wrap: anywhere; }
+    .ap-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    .ap-push-table { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-md); }
+    .ap-push-table table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
+    .ap-push-table th { padding: 7px 10px; font-size: 0.6875rem; font-weight: 600; text-align: left; color: var(--text-secondary); background: var(--surface-1); white-space: nowrap; }
+    .ap-push-table td { padding: 7px 10px; border-top: 1px solid var(--neutral-100); color: var(--text-primary); vertical-align: top; }
+    .ap-push-table td.ap-mono { overflow-wrap: anywhere; min-width: 12rem; }
+    .ap-push-table td.ap-push-num { min-width: 0; white-space: nowrap; }
+    .ap-push-table td.ap-push-num .ap-push-change { white-space: nowrap; color: var(--text-secondary); }
+    .ap-push-list { margin: 12px 0 0; padding-left: 18px; max-width: 72ch; font-size: 0.8125rem; line-height: 1.5; color: var(--text-secondary); list-style: disc; }
+    .ap-push-blockers { margin-top: 0; color: var(--text-primary); }
+    .ap-push-own { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--neutral-100); font-size: 0.8125rem; color: var(--text-secondary); }
+    .ap-push-own .ap-btn { text-decoration: none; }
+    .ap-push-does { min-width: 9rem; font-weight: 600; color: var(--text-secondary); }
+    .ap-push-does.create { color: var(--success-700, #15803d); }
+    .ap-push-does.update { color: #92400e; }
+    .ap-push-change { display: block; font-weight: 400; white-space: normal; overflow-wrap: anywhere; color: var(--text-primary); }
+    .ap-push-waiting { margin-top: 10px; font-size: 0.8125rem; font-weight: 600; color: var(--text-secondary); }
+    .ap-push-waiting + .ap-push-list { margin-top: 4px; }
+    .ap-push-warn { max-width: 72ch; padding: 8px 12px; font-size: 0.8125rem; line-height: 1.5; color: #854d0e; background: #fef9c3; border-radius: var(--radius-md); }
+    .ap-push-outcome { min-height: 1.3em; margin-top: 14px; max-width: 72ch; font-size: 0.8125rem; line-height: 1.5; color: var(--text-primary); overflow-wrap: anywhere; }
+    .ap-push-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+    .ap-push-go { width: auto; padding: 7px 16px; }
+    .ap-push-go:disabled { opacity: 0.55; }
+    .ap-lang-pop { width: min(24rem, 94vw); }
+    .ap-lang-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+    .ap-lang-row { display: flex; align-items: center; gap: 8px; }
+    .ap-lang-row select, .ap-lang-row input { padding: 6px 8px; font: inherit; font-size: 0.8125rem; color: var(--text-primary); background: #fff; border: 1px solid var(--border); border-radius: var(--radius-md); }
+    .ap-lang-row select { width: 5rem; }
+    .ap-lang-row input { flex: 1; min-width: 0; text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    .ap-lang-row :is(select, input):focus-visible { outline: 2px solid var(--primary); outline-offset: 0; }
+    .ap-lang-row input[aria-invalid="true"] { border-color: var(--error-500, #ef4444); }
+    .ap-lang-cur { font-size: 0.75rem; color: var(--text-secondary); }
+    .ap-lang-foot { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .ap-lang-total { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--neutral-100); font-size: 0.8125rem; color: var(--text-secondary); }
+    .ap-lang-total.ap-over { color: var(--error-700); font-weight: 600; }
+    .ap-pick-pop { width: min(31rem, 94vw); }
+    .ap-pick-item { display: flex; align-items: center; gap: 8px; border-radius: var(--radius-md); }
+    .ap-pick-item:hover { background: var(--surface-1); }
+    .ap-pick-item label { flex: 1; min-width: 0; align-items: center !important; }
+    .ap-pick-item label:hover { background: none !important; }
+    .ap-pick-thumb { flex-shrink: 0; width: 40px; height: 40px; overflow: hidden; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md); }
+    .ap-pick-thumb img { width: 100%; height: 100%; object-fit: contain; }
+    .ap-pick-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .ap-pick-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 0.6875rem; font-weight: 600; color: var(--text-secondary); }
+    .ap-pick-meta .approved { color: var(--success-700, #15803d); }
+    .ap-pick-meta .changes_requested { color: var(--error-700); }
+    .ap-pick-hint { color: var(--primary); }
+    .ap-pick-open { flex-shrink: 0; padding: 4px 8px; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); text-decoration: none; border-radius: var(--radius-md); }
+    .ap-pick-open:hover { color: var(--text-primary); background: var(--surface-2); }
+    .ap-pick-open:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+    .ap-pick-create { margin-top: 8px; white-space: normal; text-align: left; }
+    #ads-plan-grid .ap-unlinked { color: var(--text-secondary); font-style: italic; }
+    .ap-pick-title { margin-bottom: 8px; font-size: 0.8125rem; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+    .ap-pick-list { display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; }
+    .ap-pick-list label { display: flex; align-items: baseline; gap: 8px; padding: 6px 4px; font-size: 0.8125rem; color: var(--text-primary); border-radius: var(--radius-md); cursor: pointer; }
+    .ap-pick-list label:hover { background: var(--surface-1); }
+    .ap-pick-list input { align-self: center; width: 15px; height: 15px; accent-color: var(--primary); }
+    .ap-pick-list { overflow-x: hidden; }
+    .ap-pick-name { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+    .ap-pick-langs { margin-left: auto; font-size: 0.75rem; color: var(--text-secondary); white-space: nowrap; }
+    #ads-plan-grid .ap-state { font-size: 0.6875rem; font-weight: 600; color: var(--text-secondary); }
+    #ads-plan-grid .ap-state.approved { color: var(--success-700, #15803d); }
+    #ads-plan-grid .ap-state.changes_requested { color: var(--error-700); }
+    #ads-plan-grid .ap-gap { color: var(--error-700); font-weight: 600; }
     .ap-cols-foot { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--neutral-100); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
     .ap-cols-note { font-size: 0.75rem; color: var(--text-secondary); }
     .ap-cols-save { display: flex; gap: 8px; flex: 1 1 16rem; }
@@ -265,6 +349,12 @@
     <div class="ap-grid-wrap"><div id="ads-plan-grid"></div></div>
     <div class="ap-menu" id="ap-menu" popover></div>
     <div class="ap-menu ap-columns" id="ap-columns" popover aria-label="Columns shown"></div>
+    <div class="ap-menu ap-columns ap-pick-pop" id="ap-creatives" popover aria-label="Creatives on this line"></div>
+    <div class="ap-menu ap-columns ap-lang-pop" id="ap-languages" popover aria-label="Languages of this line"></div>
+    <dialog class="ap-dialog ap-push" id="ap-push" aria-labelledby="ap-push-title">
+        <h2 id="ap-push-title">Push to Meta</h2>
+        <div class="ap-push-body"></div>
+    </dialog>
 
     <div class="ap-overview">
     <dl class="ap-summary">
@@ -286,8 +376,11 @@
     </details>
     </div>
 
+    {% if plan.notes %}<p class="ap-hint" style="white-space: pre-line; color: var(--text-primary);"><span style="font-weight: 600;">Plan notes</span>
+{{ plan.notes }}</p>{% endif %}
+
     <p class="ap-hint" id="ap-hint">
-        {% if can_edit %}Click a cell and type to replace what it holds; <kbd>F2</kbd> or a double-click edits it. <kbd>Tab</kbd> and <kbd>Shift</kbd>+<kbd>Tab</kbd> move across, <kbd>Enter</kbd> stores and moves down, <kbd>Alt</kbd>+<kbd>Enter</kbd> starts a new line in Targeting and Notes. <kbd>Esc</kbd>, then <kbd>Tab</kbd>, leaves the cells. <kbd>Shift</kbd>+<kbd>F10</kbd> opens the line's menu. Dates are typed as 15.09.2025.
+        {% if can_edit %}Click a cell and type to replace what it holds; <kbd>F2</kbd> or a double-click edits it. <kbd>Tab</kbd> and <kbd>Shift</kbd>+<kbd>Tab</kbd> move across, <kbd>Enter</kbd> stores and moves down, <kbd>Alt</kbd>+<kbd>Enter</kbd> starts a new line in Targeting and Notes. <kbd>Esc</kbd>, then <kbd>Tab</kbd>, leaves the cells. <kbd>Shift</kbd>+<kbd>F10</kbd> opens the line's menu. Dates are typed as 15.09.2025. The Creative cell opens the line's creatives from the library.
         Drag a line by its handle to reorder it or move it to another phase; rename a section on its heading.
         <span id="ap-hint-paste">Paste from a spreadsheet at the selected cell; missing lines are added.</span>{% else %}You can view this plan but not change it. Arrow keys, <kbd>Tab</kbd> and <kbd>Enter</kbd> move between cells; <kbd>Esc</kbd>, then <kbd>Tab</kbd>, leaves them.{% endif %}
     </p>
@@ -298,6 +391,8 @@
             {% csrf_token %}
             <h2 style="flex-basis: 100%; font-size: 1rem; font-weight: 600; color: var(--text-primary);">Plan settings</h2>
             {% include "ads/_plan_form_fields.html" %}
+            {# Filled when the dialog opens with the pages that can be advertised for. #}
+            <datalist id="ap-pages"></datalist>
             <div style="flex-basis: 100%; display: flex; justify-content: space-between; gap: 8px; margin-top: 6px;">
                 <span style="display: flex; gap: 8px;">
                     <button type="submit" name="action" value="archive" class="ap-btn" formnovalidate>Archive plan</button>

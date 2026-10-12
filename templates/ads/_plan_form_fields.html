@@ -1,12 +1,23 @@
 {# Fields of AdPlanForm, shared by the create form and the settings dialog. #}
 {% for field in form %}
-<label style="display: flex; flex-direction: column; gap: 4px; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); {% if field.name == 'name' %}flex: 2 1 240px;{% else %}flex: 1 1 130px;{% endif %}">
+<label style="display: flex; flex-direction: column; gap: 4px; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); {% if field.name == 'notes' or field.name == 'special_ad_categories' %}flex: 1 1 100%;{% elif field.name == 'name' or field.name == 'campaign_prefix' %}flex: 2 1 240px;{% else %}flex: 1 1 130px;{% endif %}">
     <span>{{ field.label }}{% if not field.field.required %} <span style="font-weight: 400; color: var(--text-tertiary);">(optional)</span>{% endif %}</span>
+    {% if field.name == 'special_ad_categories' %}
+    <span style="display: flex; flex-wrap: wrap; gap: 4px 16px; font-weight: 400; color: var(--text-primary); font-size: 0.8125rem;" title="{{ field.help_text }}">
+        {% for value, label in field.field.choices %}<span style="display: inline-flex; align-items: center; gap: 6px;"><input type="checkbox" name="{{ field.html_name }}" value="{{ value }}" id="{{ field.auto_id }}_{{ forloop.counter }}" {% if value in field.value %}checked{% endif %} style="width: 15px; height: 15px; accent-color: var(--primary);"><label for="{{ field.auto_id }}_{{ forloop.counter }}" style="cursor: pointer;">{{ label }}</label></span>{% endfor %}
+    </span>
+    {% elif field.name == 'notes' %}
+    <textarea name="{{ field.html_name }}" rows="3" style="padding: 8px 10px; font: inherit; font-size: 0.875rem; font-weight: 400; color: var(--text-primary); border: 1px solid var(--border); border-radius: var(--radius-md); background: #fff; resize: vertical;">{{ field.value|default_if_none:'' }}</textarea>
+    {% else %}
     <input type="{{ field.field.widget.input_type }}" name="{{ field.html_name }}" value="{{ field.value|default_if_none:''|stringformat:'s' }}"
            {% if field.field.required %}required{% endif %}
            {% if field.name == 'currency' %}maxlength="3" placeholder="CHF"{% endif %}
+           {% if field.name == 'campaign_prefix' %}maxlength="100" placeholder="2025_kampagne_" title="{{ field.help_text }}"{% endif %}
+           {% if field.name == 'page' or field.name|slice:":5" == 'page_' %}list="ap-pages" inputmode="numeric" autocomplete="off" placeholder="{% if field.name == 'page' %}Page ID{% else %}Same page{% endif %}" title="{{ field.help_text }}"{% endif %}
+           {% if field.name|slice:":9" == 'instagram' %}inputmode="numeric" autocomplete="off" placeholder="{% if field.name == 'instagram' %}Facebook only{% else %}Same as the plan's{% endif %}" title="{{ field.help_text }}"{% endif %}
            {% if field.field.widget.input_type == 'number' %}step="0.01" min="0"{% endif %}
            style="padding: 8px 10px; font-size: 0.875rem; font-weight: 400; color: var(--text-primary); border: 1px solid {% if field.errors %}var(--error-500){% else %}var(--border){% endif %}; border-radius: var(--radius-md); background: #fff;">
+    {% endif %}
     {% for error in field.errors %}<span style="font-weight: 400; color: var(--error-700);">{{ error }}</span>{% endfor %}
 </label>
 {% endfor %}

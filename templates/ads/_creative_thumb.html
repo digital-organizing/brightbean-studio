@@ -1,0 +1,7 @@
+{# One media file as a small picture. Expects: media (may be None), small (optional). #}
+<span class="cr-thumb{% if small %} small{% endif %}">
+    {% if not media %}Removed
+    {% elif media.thumbnail %}<img src="{{ media.thumbnail.url }}" alt="{{ media.filename }}" loading="lazy">
+    {% elif media.is_image or media.media_type == "gif" %}<img src="{{ media.file.url }}" alt="{{ media.filename }}" loading="lazy">
+    {% else %}Video{% endif %}
+</span>

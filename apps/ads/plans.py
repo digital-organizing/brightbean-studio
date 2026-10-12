@@ -13,7 +13,17 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Max, Sum
 
-from .models import AdAccount, AdCampaign, AdPlan, AdPlanPhase, AdPlanRow, AdPlanView, SpendSnapshot
+from .models import (
+    AdAccount,
+    AdCampaign,
+    AdCreative,
+    AdPlan,
+    AdPlanPhase,
+    AdPlanRow,
+    AdPlanRowCreative,
+    AdPlanView,
+    SpendSnapshot,
+)
 
 # Suggestions offered by the grid; both columns accept any text.
 PUBLISHER_SUGGESTIONS = ["Facebook/Instagram", "YouTube", "Google", "TikTok", "LinkedIn", "Goldbach", "Teads"]
@@ -102,6 +112,176 @@ def _phase(value, plan):
         raise ValueError("Unknown phase.") from exc
 
 
+# The languages a line runs in. On the platform each becomes an ad set of the
+# line's campaign. The campaign carries the line's cost as its budget; a
+# language's amount is the most its ad set may spend of it, and optional.
+LANGUAGES = {"de": "DE", "fr": "FR", "it": "IT", "en": "EN", "rm": "RM"}
+_LANGUAGE_LETTERS = {"d": "de", "f": "fr", "i": "it", "e": "en"}
+_LANGUAGE_PART = re.compile(r"^([A-Za-z]{1,2})\s*:?\s*(?:([\d'’., ]*\d)\s*(%)?)?$")
+_LANGUAGES_HINT = "Write them as DE / FR 2000 / IT (an amount caps that language), or as DE 70% / FR 30%."
+CENT = Decimal("0.01")
+
+
+def _languages(value, plan):
+    """ "DE 7000 / FR 2000 / IT 1000" as a list of ``{"code", "amount"}``; "" for none.
+
+    An amount is the most that language may spend of the line's cost; a
+    language without one is not capped. A split written in percent ("DE: 70% / FR: 20 / IT: 10", as the spreadsheet plans
+    do) comes back as ``{"code", "share"}`` and is turned into amounts by
+    ``apply_row_changes``, which knows the line's cost.
+    """
+    text = "" if value is None else str(value).strip()
+    split: list[dict] = []
+    percent = False
+    # A comma separates languages, except inside a number (10,000).
+    for part in filter(None, (piece.strip() for piece in re.split(r"[/;|\n]+|,(?!\d)", text))):
+        match = _LANGUAGE_PART.match(part)
+        letters = match.group(1).lower() if match else ""
+        code = letters if letters in LANGUAGES else _LANGUAGE_LETTERS.get(letters)
+        if not match or not code:
+            raise ValueError(f"“{part}” is not a language. {_LANGUAGES_HINT}")
+        if any(item["code"] == code for item in split):
+            raise ValueError(f"{LANGUAGES[code]} is listed twice.")
+        number = _amount(MAX_AMOUNT)(match.group(2), plan) if match.group(2) else None
+        percent = percent or bool(match.group(3))
+        split.append({"code": code, "number": number})
+    numbers = [item["number"] for item in split if item["number"] is not None]
+    # Numbers that add up to 100 are a split in percent, with or without the sign.
+    if numbers and (percent or (sum(numbers) == 100 and len(numbers) == len(split))):
+        if len(numbers) != len(split):
+            raise ValueError("Give every language a share, or write amounts.")
+        if sum(numbers) != 100:
+            raise ValueError(f"The shares add up to {sum(numbers).normalize():f}%, not 100%.")
+        return [{"code": item["code"], "share": item["number"]} for item in split]
+    return [
+        {"code": item["code"], "amount": None if item["number"] is None else str(item["number"])} for item in split
+    ] or ""
+
+
+def _plain(number) -> str:
+    """7000.00 as "7000", 2499.5 as "2499.50": what the grid's language text holds."""
+    amount = Decimal(str(number)).quantize(CENT)
+    return str(amount.to_integral_value()) if amount == amount.to_integral_value() else str(amount)
+
+
+def format_languages(split) -> str:
+    """The grid's text for a language split: "DE 7000 / FR 2000 / IT 1000"."""
+    parts = []
+    for item in split or []:
+        label = LANGUAGES[item["code"]]
+        if item.get("amount") is not None:
+            label += f" {_plain(item['amount'])}"
+        elif item.get("share") is not None:
+            label += f" {_plain(item['share'])}%"
+        parts.append(label)
+    return " / ".join(parts)
+
+
+def split_by_cost(split: list[dict], cost: Decimal | None) -> list[dict]:
+    """Turn a split in percent into amounts of ``cost``; without a cost, into languages alone."""
+    if not any("share" in item for item in split):
+        return split
+    return [
+        {"code": item["code"], "amount": str((cost * item["share"] / 100).quantize(CENT)) if cost else None}
+        for item in split
+    ]
+
+
+_SHARE_IN_TEXT = re.compile(r"\b(DE|FR|IT|EN|RM)\s*:\s*(\d{1,3})\s*%?")
+_LETTERS_IN_NAME = re.compile(r"_([dfie]{1,4})$")
+
+
+def guess_languages(targeting: str, name: str, stated: str = "") -> str:
+    """The language split of an imported line, as the grid's text; "" when unclear.
+
+    The spreadsheet plans have no column for it. A plan states the languages
+    in a "Sprache" column, writes the split into the targeting
+    ("DE: 70% / FR: 20 / IT: 10"), or only ends the line's name in the
+    languages' letters ("..._feedads_dfi").
+    """
+    in_text = " / ".join(f"{code} {share}%" for code, share in _SHARE_IN_TEXT.findall(targeting or ""))
+    in_name = _LETTERS_IN_NAME.search(name or "")
+    for candidate in (stated, in_text, " / ".join(in_name.group(1)) if in_name else ""):
+        try:
+            split = _languages(candidate, None)
+        except ValueError:
+            continue
+        if split:
+            return format_languages(split)
+    return ""
+
+
+# What a campaign is for, in the platform's own terms: an attribute of the
+# line. Meta calls it the objective; on Google Ads the closest thing a campaign
+# has is its type.
+OBJECTIVES = {
+    "OUTCOME_AWARENESS": "Awareness",
+    "OUTCOME_TRAFFIC": "Traffic",
+    "OUTCOME_ENGAGEMENT": "Engagement",
+    "OUTCOME_LEADS": "Leads",
+    "OUTCOME_APP_PROMOTION": "App promotion",
+    "OUTCOME_SALES": "Sales",
+    "SEARCH": "Search (Google)",
+    "DISPLAY": "Display (Google)",
+    "VIDEO": "Video (YouTube)",
+}
+GOOGLE_OBJECTIVES = ("SEARCH", "DISPLAY", "VIDEO")
+_GOOGLE_WORDS = (
+    ("VIDEO", ("youtube", "yt", "video", "instream", "bumper")),
+    ("DISPLAY", ("display", "gdn", "banner")),
+    ("SEARCH", ("search", "sea", "suche")),
+)
+# Words in the agency's line names that say what the campaign is for.
+_OBJECTIVE_WORDS = (
+    ("OUTCOME_LEADS", ("leadads", "leads", "lead")),
+    ("OUTCOME_SALES", ("conversions", "conversion", "sales", "spenden")),
+    ("OUTCOME_TRAFFIC", ("traffic", "clicks", "linkclicks")),
+    ("OUTCOME_ENGAGEMENT", ("engagement", "videoviews", "views")),
+    ("OUTCOME_AWARENESS", ("awareness", "reach", "reichweite")),
+)
+
+
+def _objective(value, plan):
+    text = "" if value is None else str(value).strip()
+    if not text:
+        return ""
+    for code, label in OBJECTIVES.items():
+        if text.upper() == code or text.casefold() in (label.casefold(), label.split(" (")[0].casefold()):
+            return code
+    # The start of a name is enough when it can only mean one ("lea" is Leads).
+    starts = [code for code, label in OBJECTIVES.items() if label.casefold().startswith(text.casefold())]
+    if len(starts) == 1:
+        return starts[0]
+    raise ValueError(f"Choose one of {', '.join(OBJECTIVES.values())}.")
+
+
+def runs_on_meta(publisher: str) -> bool:
+    """Whether a line's publisher, as planners write it, is Facebook or Instagram."""
+    return bool(re.search(r"facebook|instagram|\bmeta\b|\bfb\b|\big\b", (publisher or "").casefold()))
+
+
+def runs_on_google(publisher: str) -> bool:
+    """Whether a line's publisher, as planners write it, is Google's: Search, Display or YouTube."""
+    return bool(re.search(r"google|youtube|\byt\b|\bgdn\b|\bsea\b", (publisher or "").casefold()))
+
+
+def guess_objective(name: str, publisher: str = "") -> str:
+    """The objective a line's name points to ("..._action-conversions_..._leadads_dfi" is Leads); "" when none.
+
+    For a line on Google it is the campaign type, read from the publisher
+    first ("YouTube", "Google Display") and then from the name.
+    """
+    words = set(re.split(r"[^a-z]+", (name or "").casefold()))
+    if runs_on_google(publisher):
+        named = set(re.split(r"[^a-z]+", publisher.casefold()))
+        for said in (named, words):
+            guess = next((code for code, hints in _GOOGLE_WORDS if said & set(hints)), "")
+            if guess:
+                return guess
+        return ""
+    return next((code for code, hints in _OBJECTIVE_WORDS if words & set(hints)), "")
+
+
 MODEL_FIELDS = {
     "phase": _phase,
     "section": _text(200),
@@ -121,6 +301,8 @@ SETTINGS_FIELDS = {
     "targeting": _text(2000),
     "format": _text(200),
     "creative": _text(500),
+    "languages": _languages,
+    "objective": _objective,
 }
 
 
@@ -280,6 +462,10 @@ def apply_row_changes(row: AdPlanRow, data: dict) -> None:
             except ValueError as exc:
                 errors[field] = str(exc)
 
+    if settings.get("languages"):
+        # After the cost, so "DE 70% / FR 30%" is split over the cost sent with it.
+        settings["languages"] = split_by_cost(settings["languages"], row.budget)
+
     if "section" in data and "section" not in errors:
         row.section = existing_section(row)
     elif "phase" in data and "phase" not in errors:
@@ -418,6 +604,8 @@ FIELD_TITLES = {
     "planned_cpm": "CPM",
     "budget": "Cost",
     "ad_account": "Ad account",
+    "languages": "Languages",
+    "objective": "Objective",
     "link": "Linked to",
     "notes": "Notes",
 }
@@ -487,8 +675,14 @@ def reorder_rows(plan: AdPlan, ordered_ids: list[str]) -> None:
 
 @transaction.atomic
 def duplicate_plan(plan: AdPlan, user=None) -> AdPlan:
-    """Copy a plan with its lines, for a budget variant or the next phase."""
+    """Copy a plan with its lines, for a budget variant or the next phase.
+
+    The copy's lines use the same creatives as the original's: a creative
+    approved once is not approved again for a variant.
+    """
     rows = list(plan.rows.all())
+    links = list(AdPlanRowCreative.objects.filter(row__plan=plan))
+    new_row_ids: dict[uuid.UUID, uuid.UUID] = {}
     phases = list(plan.phases.all())
     copy = AdPlan.objects.create(
         workspace=plan.workspace,
@@ -509,11 +703,17 @@ def duplicate_plan(plan: AdPlan, user=None) -> AdPlan:
         phase.plan = copy
     AdPlanPhase.objects.bulk_create(phases)
     for row in rows:
-        row.pk = uuid.uuid4()
+        old_id = row.pk
+        row.pk = new_row_ids[old_id] = uuid.uuid4()
         row._state.adding = True
         row.plan = copy
         row.phase_id = new_phase_ids.get(row.phase_id)
     AdPlanRow.objects.bulk_create(rows)
+    for link in links:
+        link.pk = uuid.uuid4()
+        link._state.adding = True
+        link.row_id = new_row_ids[link.row_id]
+    AdPlanRowCreative.objects.bulk_create(links)
     return copy
 
 
@@ -534,6 +734,22 @@ class Actual:
         self.link_clicks += other.link_clicks
 
 
+def campaign_ids(row: AdPlanRow) -> list[str]:
+    """The campaigns a line stands for: the one it is linked to, and one per language where a push made those.
+
+    The pushed ones only count while the line is linked to one of them: a line
+    that was pointed at another campaign by hand stands for that one alone.
+    """
+    if not row.platform_campaign_id:
+        return []
+    pushed = [campaign_id for campaign_id in (row.pushed_campaigns or {}).values() if campaign_id]
+    if row.platform_campaign_id not in pushed:
+        return [row.platform_campaign_id]
+    return [row.platform_campaign_id] + [
+        campaign_id for campaign_id in pushed if campaign_id != row.platform_campaign_id
+    ]
+
+
 def actual_delivery(rows: list[AdPlanRow]) -> dict:
     """Actual delivery per linked row id. Unlinked rows are absent, not zero."""
     linked = [r for r in rows if r.ad_account_id and r.platform_campaign_id]
@@ -542,7 +758,7 @@ def actual_delivery(rows: list[AdPlanRow]) -> dict:
     delivery = (
         SpendSnapshot.objects.filter(
             ad_account_id__in={r.ad_account_id for r in linked},
-            platform_campaign_id__in={r.platform_campaign_id for r in linked},
+            platform_campaign_id__in={cid for r in linked for cid in campaign_ids(r)},
         )
         .values("ad_account_id", "platform_campaign_id", "platform_adset_id")
         .annotate(spend=Sum("spend"), impressions=Sum("impressions"), link_clicks=Sum("link_clicks"))
@@ -560,7 +776,10 @@ def actual_delivery(rows: list[AdPlanRow]) -> dict:
             key = (row.ad_account_id, row.platform_campaign_id, row.platform_adset_id)
             result[row.id] = by_adset.get(key, Actual())
         else:
-            result[row.id] = by_campaign.get((row.ad_account_id, row.platform_campaign_id), Actual())
+            total = Actual()
+            for campaign_id in campaign_ids(row):
+                total.add(by_campaign.get((row.ad_account_id, campaign_id), Actual()))
+            result[row.id] = total
     return result
 
 
@@ -574,7 +793,78 @@ def _number(value: Decimal | None) -> float | None:
     return None if value is None else float(value)
 
 
-def serialize_row(row: AdPlanRow, actual: Actual | None) -> dict:
+def names_in_text(text: str) -> list[str]:
+    """The creatives a plan's "Sujets" cell names: "Keyvisual, Snippets" is two."""
+    parts = re.split(r"[,;/+&\n]|\bund\b|\band\b|\bet\b", text or "")
+    names: list[str] = []
+    for part in (piece.strip() for piece in parts):
+        if part and section_key(part) not in {section_key(name) for name in names}:
+            names.append(part[:200])
+    return names
+
+
+_REVIEW_ORDER = ["draft", "changes_requested", "in_review", "approved"]
+
+
+def linked_creatives(rows: list[AdPlanRow]) -> dict[uuid.UUID, list[dict]]:
+    """Per line, the creatives it uses and the languages each one lacks for it.
+
+    A line that runs in DE, FR and IT needs every creative in those three
+    languages, unless the creative has a version for all languages.
+    """
+    links = (
+        AdPlanRowCreative.objects.filter(row__in=rows).select_related("creative").prefetch_related("creative__versions")
+    )
+    wanted = {row.id: [item["code"] for item in (row.settings or {}).get("languages") or []] for row in rows}
+    result: dict[uuid.UUID, list[dict]] = {}
+    for link in links:
+        versions = {version.language: version.status for version in link.creative.versions.all()}
+        codes = [code for code in wanted.get(link.row_id, []) if not link.languages or code in link.languages]
+        missing = (
+            [] if "" in versions else [LANGUAGES.get(code, code.upper()) for code in codes if code not in versions]
+        )
+        # Where the versions this line runs stand with the client: the least
+        # far along decides, since the line needs all of them.
+        used = (
+            [versions[""]]
+            if "" in versions
+            else [versions[c] for c in codes if c in versions] or list(versions.values())
+        )
+        state = min(used, key=_REVIEW_ORDER.index) if used else "draft"
+        result.setdefault(link.row_id, []).append(
+            {
+                "id": str(link.creative_id),
+                "name": link.creative.name,
+                "missing": missing,
+                "empty": not versions,
+                "state": state,
+            }
+        )
+    return result
+
+
+@transaction.atomic
+def set_row_creatives(row: AdPlanRow, creative_ids: list) -> None:
+    """Make ``creative_ids`` the creatives of the line, in that order."""
+    try:
+        ids = [uuid.UUID(str(creative_id)) for creative_id in creative_ids]
+    except (TypeError, ValueError) as exc:
+        raise RowError({"creatives": "Unknown creative."}) from exc
+    known = set(AdCreative.objects.filter(workspace_id=row.plan.workspace_id, id__in=ids).values_list("id", flat=True))
+    if len(set(ids)) != len(ids) or set(ids) != known:
+        raise RowError({"creatives": "One of these creatives no longer exists; reload the page."})
+    existing = {link.creative_id: link for link in row.creative_links.all()}
+    AdPlanRowCreative.objects.filter(row=row).exclude(creative_id__in=ids).delete()
+    for position, creative_id in enumerate(ids):
+        link = existing.get(creative_id)
+        if link is None:
+            AdPlanRowCreative.objects.create(row=row, creative_id=creative_id, position=position)
+        elif link.position != position:
+            link.position = position
+            link.save(update_fields=["position"])
+
+
+def serialize_row(row: AdPlanRow, actual: Actual | None, creatives: list[dict] | None = None) -> dict:
     settings = row.settings or {}
     data = {
         "id": str(row.id),
@@ -592,19 +882,29 @@ def serialize_row(row: AdPlanRow, actual: Actual | None) -> dict:
         "actual_link_clicks": actual.link_clicks if actual else None,
         "ad_account": str(row.ad_account_id) if row.ad_account_id else "",
         "link": row_link(row),
+        # How many campaigns the line stands for, where a push made one per language.
+        "linked_campaigns": len(campaign_ids(row)),
         "notes": row.notes,
+        "creatives": creatives or [],
     }
     data.update({field: settings.get(field, "") for field in SETTINGS_FIELDS})
+    data["languages"] = format_languages(settings.get("languages"))
+    # The same, for the panel that edits it: one entry per ad set.
+    data["language_split"] = [
+        {"code": item["code"], "amount": None if item.get("amount") is None else float(item["amount"])}
+        for item in settings.get("languages") or []
+    ]
     return data
 
 
 def serialize_one(row: AdPlanRow) -> dict:
-    return serialize_row(row, actual_delivery([row]).get(row.id))
+    return serialize_many([row])[0]
 
 
 def serialize_many(rows: list[AdPlanRow]) -> list[dict]:
     actuals = actual_delivery(rows)
-    return [serialize_row(row, actuals.get(row.id)) for row in rows]
+    creatives = linked_creatives(rows)
+    return [serialize_row(row, actuals.get(row.id), creatives.get(row.id)) for row in rows]
 
 
 def ordered_rows(plan: AdPlan) -> list[AdPlanRow]:
@@ -614,9 +914,7 @@ def ordered_rows(plan: AdPlan) -> list[AdPlanRow]:
 
 
 def serialize_rows(plan: AdPlan) -> list[dict]:
-    rows = ordered_rows(plan)
-    actuals = actual_delivery(rows)
-    return [serialize_row(row, actuals.get(row.id)) for row in rows]
+    return serialize_many(ordered_rows(plan))
 
 
 def link_options(workspace_id) -> dict[str, list[dict]]:
@@ -697,13 +995,11 @@ def _spread(series: dict, span: tuple[dt.date, dt.date], amount: Decimal) -> Non
 
 def _actual_by_day(rows: list[AdPlanRow]) -> dict:
     """Actual spend per day across the plan's linked lines, each ad set counted once."""
-    campaigns = {(r.ad_account_id, r.platform_campaign_id) for r in rows if r.ad_account_id and r.platform_campaign_id}
+    campaigns = {(r.ad_account_id, cid) for r in rows if r.ad_account_id for cid in campaign_ids(r)}
     if not campaigns:
         return {}
     whole = {
-        (r.ad_account_id, r.platform_campaign_id)
-        for r in rows
-        if r.ad_account_id and r.platform_campaign_id and not r.platform_adset_id
+        (r.ad_account_id, cid) for r in rows if r.ad_account_id and not r.platform_adset_id for cid in campaign_ids(r)
     }
     adsets = {
         (r.ad_account_id, r.platform_campaign_id, r.platform_adset_id)
@@ -845,6 +1141,8 @@ VIEW_COLUMNS = [
     "actual_impressions",
     "actual_cpm",
     "actual_link_clicks",
+    "objective",
+    "languages",
     "ad_account",
     "link",
     "section",
@@ -860,7 +1158,7 @@ BUILTIN_VIEWS: list[dict[str, Any]] = [
         "name": "Planning",
         "columns": [
             "kpi", "publisher", "position", "targeting", "format", "creative",
-            "start_date", "end_date", "volume", "planned_cpm", "budget", "section", "notes",
+            "start_date", "end_date", "volume", "planned_cpm", "budget", "languages", "section", "notes",
         ],
     },
     {
@@ -874,7 +1172,7 @@ BUILTIN_VIEWS: list[dict[str, Any]] = [
     {
         "id": "linking",
         "name": "Linking",
-        "columns": ["publisher", "start_date", "end_date", "budget", "ad_account", "link", "actual"],
+        "columns": ["publisher", "start_date", "end_date", "budget", "creative", "objective", "languages", "ad_account", "link", "actual"],
     },
     {"id": "all", "name": "All columns", "columns": list(VIEW_COLUMNS)},
 ]  # fmt: skip

@@ -133,6 +133,11 @@ DEFAULT_CHANNELS: dict[str, dict[str, bool]] = {
     EventType.APPROVAL_STALLED: {Channel.IN_APP: True, Channel.EMAIL: True},
     EventType.APPROVAL_HOLD_REQUESTED: {Channel.IN_APP: True, Channel.EMAIL: True},
     EventType.CLIENT_CONNECTED_ACCOUNTS: {Channel.IN_APP: True, Channel.EMAIL: True},
+    # Clients have no in-app inbox; like CLIENT_APPROVAL_REQUESTED this is mail only.
+    EventType.AD_CREATIVE_APPROVAL_REQUESTED: {Channel.IN_APP: False, Channel.EMAIL: True},
+    EventType.AD_CREATIVE_APPROVED: {Channel.IN_APP: True, Channel.EMAIL: False},
+    EventType.AD_CREATIVE_CHANGES_REQUESTED: {Channel.IN_APP: True, Channel.EMAIL: True},
+    EventType.AD_CONNECTION_EXPIRING: {Channel.IN_APP: True, Channel.EMAIL: True},
 }
 
 # Event types considered non-critical (suppressed during quiet hours).

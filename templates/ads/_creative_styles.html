@@ -1,0 +1,28 @@
+{# Shared by the creatives pages. Same vocabulary as the plan pages (.ap-btn, tables, 4/8/12/16/24 spacing). #}
+<style>
+    .cr-page { display: flex; flex-direction: column; flex: 1; min-width: 0; padding: 22px 24px 40px; }
+    .cr-page > * { min-width: 0; }
+    .cr-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; font: inherit; font-size: 0.8125rem; font-weight: 600; line-height: 1.2; color: var(--text-primary); background: #fff; border: 1px solid var(--border); border-radius: var(--radius-md); cursor: pointer; white-space: nowrap; text-decoration: none; }
+    .cr-btn:hover { background: var(--surface-1); border-color: var(--border-hover, var(--neutral-300)); }
+    .cr-btn:active { background: var(--surface-2); }
+    .cr-btn.quiet { padding: 4px 8px; font-weight: 500; color: var(--text-secondary); border-color: transparent; background: none; }
+    .cr-btn.quiet:hover { color: var(--text-primary); background: var(--surface-2); }
+    .cr-btn.danger { color: var(--error-700); }
+    .cr-page :is(.cr-btn, a, summary, .cr-add):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+    .cr-page ::selection { background: color-mix(in srgb, var(--primary) 22%, #fff); }
+    .cr-page :is(input, textarea, select) { caret-color: var(--primary); accent-color: var(--primary); }
+    .cr-input { width: 100%; box-sizing: border-box; padding: 8px 10px; font: inherit; font-size: 0.875rem; color: var(--text-primary); background: #fff; border: 1px solid var(--border); border-radius: var(--radius-md); }
+    .cr-input:hover { border-color: var(--border-hover, var(--neutral-300)); }
+    .cr-input:focus-visible { outline: 2px solid var(--primary); outline-offset: 0; border-color: transparent; }
+    .cr-input::placeholder { color: var(--text-tertiary); }
+    textarea.cr-input { resize: vertical; line-height: 1.45; }
+    .cr-label { display: block; margin-bottom: 4px; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); }
+    .cr-error { margin-top: 4px; font-size: 0.75rem; font-weight: 600; color: var(--error-700); }
+    .cr-chip { display: inline-flex; align-items: center; padding: 2px 8px; font-size: 0.6875rem; font-weight: 600; line-height: 1.5; color: var(--text-secondary); background: var(--surface-2); border-radius: var(--radius-full); white-space: nowrap; }
+    .cr-status-in_review { color: #92400e; background: #fef3c7; }
+    .cr-status-approved { color: var(--success-700, #15803d); background: #dcfce7; }
+    .cr-status-changes_requested { color: var(--error-700); background: #fee2e2; }
+    .cr-thumb { position: relative; display: flex; align-items: center; justify-content: center; width: 72px; height: 72px; overflow: hidden; font-size: 0.6875rem; font-weight: 600; color: var(--text-secondary); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md); }
+    .cr-thumb img { width: 100%; height: 100%; object-fit: contain; }
+    .cr-thumb.small { width: 40px; height: 40px; flex-shrink: 0; }
+</style>

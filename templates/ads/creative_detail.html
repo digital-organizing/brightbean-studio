@@ -1,0 +1,310 @@
+{% extends "base.html" %}
+{% load static tz %}
+
+{% block title %}{{ creative.name }} — Creatives — Brightbean{% endblock %}
+
+{% block extra_head %}
+{% include "ads/_creative_styles.html" %}
+<style>
+    .cr-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+    .cr-back { display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; color: var(--text-tertiary); text-decoration: none; }
+    .cr-back:hover { color: var(--text-primary); }
+    .cr-ident { flex: 1 1 24rem; min-width: 0; max-width: 44rem; }
+    /* The name is the page's title and is edited where it stands. */
+    .cr-name { width: 100%; margin: 4px 0 0 -9px; padding: 2px 8px; font: inherit; font-size: 1.5rem; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; color: var(--neutral-900); background: transparent; border: 1px solid transparent; border-radius: var(--radius-md); }
+    .cr-name:hover { border-color: var(--border); }
+    .cr-name:focus-visible { outline: 2px solid var(--primary); outline-offset: 0; background: #fff; }
+    .cr-notes { margin-top: 8px; }
+    .cr-actions { display: flex; align-items: center; gap: 8px; padding-top: 22px; }
+
+    /* Language versions side by side. Each version is a column whose rows
+       (files, text, headline ...) line up with the other languages', so a
+       translation is read across. Below 760px they stack. */
+    .cr-versions-wrap { overflow-x: auto; background: #fff; border: 1px solid var(--border); border-radius: var(--radius-xl); }
+    .cr-versions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(19rem, 1fr); grid-template-rows: auto auto auto auto auto auto auto auto; }
+    .cr-version { display: grid; grid-row: span 8; grid-template-rows: subgrid; row-gap: 0; min-width: 0; border-left: 1px solid var(--neutral-100); }
+    .cr-version:first-child { border-left: 0; }
+    .cr-version > * { padding: 10px 16px; min-width: 0; }
+    .cr-version-head { display: flex; align-items: center; gap: 8px; padding-block: 12px; background: var(--surface-1); border-bottom: 1px solid var(--border); }
+    .cr-version-head h2 { font-size: 0.9375rem; font-weight: 600; color: var(--text-primary); }
+    .cr-version-head .cr-btn { margin-left: auto; }
+    .cr-version > :last-child { padding-bottom: 18px; }
+    .cr-review { padding-block: 10px 12px; font-size: 0.8125rem; line-height: 1.5; color: var(--text-secondary); border-bottom: 1px solid var(--neutral-100); }
+    .cr-review p { max-width: 44ch; }
+    .cr-review ul { margin: 6px 0 4px; padding: 0; list-style: none; }
+    .cr-review li { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; color: var(--text-primary); }
+    .cr-review .cr-btn { margin: 2px 0 0 -8px; }
+    .cr-decision { font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
+    .cr-decision-approved { color: var(--success-700, #15803d); }
+    .cr-decision-changes_requested { color: var(--error-700); }
+    .cr-status-in_review { color: #92400e; background: #fef3c7; }
+    .cr-status-approved { color: var(--success-700, #15803d); background: #dcfce7; }
+    .cr-status-changes_requested { color: var(--error-700); background: #fee2e2; }
+    .cr-assets { padding-top: 14px; }
+    .cr-tiles { display: flex; flex-wrap: wrap; gap: 8px; min-height: 92px; }
+    .cr-tile { position: relative; margin: 0; }
+    .cr-tile figcaption { margin-top: 3px; font-size: 0.6875rem; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; color: var(--text-secondary); }
+    .cr-tile-remove { position: absolute; top: -6px; right: -6px; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; color: var(--text-secondary); background: #fff; border: 1px solid var(--border); border-radius: 50%; cursor: pointer; opacity: 0; transition: opacity 150ms ease-out; }
+    .cr-tile:hover .cr-tile-remove, .cr-tile-remove:focus-visible { opacity: 1; }
+    .cr-tile-remove:hover { color: var(--error-700); border-color: var(--error-500, #ef4444); }
+    .cr-tile-remove:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+    @media (hover: none) { .cr-tile-remove { opacity: 1; } }
+    .cr-assets-empty { max-width: 34ch; font-size: 0.8125rem; line-height: 1.5; color: var(--text-secondary); }
+    .cr-assets-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-top: 10px; }
+    .cr-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+    /* The hidden file field is positioned; without this it sits outside the
+       versions strip's scrolling and widens the whole page. */
+    .cr-add { position: relative; }
+    .cr-add:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+    .cr-busy { display: none; font-size: 0.75rem; color: var(--text-secondary); }
+    .cr-assets.htmx-request .cr-busy { display: inline; }
+    .cr-assets.htmx-request .cr-add { opacity: 0.55; pointer-events: none; }
+
+    .cr-add-language { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; font-size: 0.8125rem; color: var(--text-secondary); }
+    .cr-add-language select { width: auto; padding: 6px 8px; font-size: 0.8125rem; }
+    .cr-empty { max-width: 62ch; padding: 20px; font-size: 0.9375rem; line-height: 1.55; color: var(--text-secondary); }
+
+    .cr-dialog.cr-send { width: min(520px, 94vw); padding: 20px; }
+    .cr-send h2 { font-size: 1rem; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+    .cr-send fieldset { margin: 14px 0 0; padding: 0; border: 0; }
+    .cr-send legend { padding: 0; margin-bottom: 4px; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); }
+    .cr-send fieldset label { display: flex; align-items: baseline; gap: 8px; padding: 5px 0; font-size: 0.875rem; color: var(--text-primary); cursor: pointer; }
+    .cr-send fieldset input { align-self: center; width: 15px; height: 15px; }
+    .cr-send-why { margin-left: auto; font-size: 0.75rem; color: var(--text-secondary); overflow-wrap: anywhere; text-align: right; }
+    .cr-send-note { margin-top: 6px; max-width: 60ch; font-size: 0.8125rem; line-height: 1.5; color: var(--text-secondary); }
+    .cr-send > .cr-label { margin-top: 14px; }
+    .cr-talk { max-width: 46rem; margin-top: 32px; }
+    .cr-talk h2 { font-size: 0.875rem; font-weight: 600; color: var(--text-primary); }
+    .cr-talk ol { margin: 8px 0 0; padding: 0; list-style: none; }
+    .cr-talk li { padding: 9px 0; border-top: 1px solid var(--neutral-100); }
+    .cr-talk-meta { font-size: 0.75rem; color: var(--text-secondary); }
+    .cr-talk-who { font-weight: 600; color: var(--text-primary); }
+    .cr-talk li p { margin-top: 3px; max-width: 70ch; font-size: 0.875rem; line-height: 1.5; color: var(--text-primary); white-space: pre-line; overflow-wrap: anywhere; }
+    .cr-talk-empty { margin-top: 6px; font-size: 0.8125rem; color: var(--text-secondary); }
+    .cr-talk-form { margin-top: 14px; }
+    .cr-talk-send { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .cr-talk-send select { width: auto; padding: 6px 8px; font-size: 0.8125rem; }
+    .cr-btn:disabled { opacity: 0.55; cursor: default; }
+    .cr-uses { margin-top: 32px; }
+    .cr-uses h2 { font-size: 0.875rem; font-weight: 600; color: var(--text-primary); }
+    .cr-uses ul { margin: 8px 0 0; padding: 0; list-style: none; font-size: 0.8125rem; }
+    .cr-uses li { padding: 7px 0; border-top: 1px solid var(--neutral-100); color: var(--text-secondary); }
+    .cr-uses a { font-weight: 600; color: var(--text-primary); text-decoration: none; }
+    .cr-uses a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+    .cr-dialog { width: min(720px, 94vw); max-height: 86vh; margin: auto; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: var(--shadow-xl); }
+    .cr-dialog::backdrop { background: rgba(23, 20, 18, 0.32); }
+    .cr-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px 0; }
+    .cr-dialog-head h2 { font-size: 1rem; font-weight: 600; color: var(--text-primary); }
+    .cr-confirm { width: min(440px, 92vw); padding: 20px; }
+    .cr-confirm p { font-size: 0.9375rem; line-height: 1.5; color: var(--text-primary); overflow-wrap: anywhere; }
+    .cr-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    #cr-library-body { padding: 12px 20px 20px; }
+    .cr-lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 12px; margin-top: 12px; }
+    .cr-lib-item { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px; font: inherit; font-size: 0.6875rem; color: var(--text-secondary); background: none; border: 1px solid transparent; border-radius: var(--radius-md); cursor: pointer; }
+    .cr-lib-item span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cr-lib-item:hover { background: var(--surface-1); border-color: var(--border); }
+    .cr-lib-item:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+    @media (max-width: 760px) {
+        .cr-page { padding: 16px 12px 24px; }
+        .cr-versions { display: block; }
+        .cr-version { display: block; border-left: 0; border-top: 1px solid var(--border); }
+        .cr-version:first-child { border-top: 0; }
+        .cr-actions { padding-top: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) { .cr-tile-remove { transition: none; } }
+</style>
+{% endblock %}
+
+{% block content %}
+{% timezone workspace.effective_timezone|default:"UTC" %}
+<div class="cr-page">
+    <form method="post" id="cr-form" novalidate>
+        {% csrf_token %}
+        {# Enter in a field sends a form's first button. That must be "save", not "delete". #}
+        <button type="submit" class="cr-file" tabindex="-1" aria-hidden="true"></button>
+        <div class="cr-head">
+            <div class="cr-ident">
+                <a class="cr-back" href="{% url 'ads:creative_list' workspace_id=workspace.id %}">
+                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>
+                    All creatives
+                </a>
+                <input class="cr-name" type="text" name="name" maxlength="200" required aria-label="Name of the creative" value="{{ form.name.value|default_if_none:'' }}" {% if not can_edit %}disabled{% endif %}>
+                {% for error in form.name.errors %}<p class="cr-error">{{ error }}</p>{% endfor %}
+                <div class="cr-notes">
+                    <textarea class="cr-input" name="notes" rows="2" aria-label="Notes on this creative" placeholder="Notes for the team: the idea, where the files come from, what is still missing" {% if not can_edit %}disabled{% endif %}>{{ form.notes.value|default_if_none:'' }}</textarea>
+                </div>
+            </div>
+            {% if can_edit %}
+            <div class="cr-actions">
+                {% if uses %}<span style="font-size: 0.75rem; color: var(--text-secondary);">Used on {{ uses|length }} line{{ uses|length|pluralize }}, so it cannot be deleted</span>
+                {% else %}<button type="submit" name="then" value="delete" class="cr-btn quiet danger" formnovalidate
+                        data-cr-confirm="Delete “{{ creative.name }}” with the text of all its languages? Its files stay in the media library." data-cr-confirm-label="Delete creative">Delete creative</button>{% endif %}
+                {% if version_forms %}<button type="button" class="cr-btn" id="cr-send-open" {% if not can_send %}disabled title="No language is ready to send: each is with the client, approved, or still empty."{% endif %}>Send to client…</button>{% endif %}
+                <button type="submit" class="btn-brand" style="width: auto; padding: 8px 18px;">Save creative</button>
+            </div>
+            {% endif %}
+        </div>
+
+        {% if version_forms %}
+        <div class="cr-versions-wrap">
+            <div class="cr-versions">
+                {% for vform in version_forms %}
+                {% with version=vform.instance %}
+                <section class="cr-version" aria-labelledby="cr-v-{{ version.id }}" data-version="{{ version.id }}" data-status="{{ version.status }}">
+                    <div class="cr-version-head">
+                        <h2 id="cr-v-{{ version.id }}">{% if version.language %}{{ version.language|upper }}{% else %}All languages{% endif %}</h2>
+                        <span class="cr-chip cr-status-{{ version.status }}">{{ version.get_status_display }}</span>
+                        {% if can_edit %}<button type="submit" name="then" value="remove:{{ version.id }}" class="cr-btn quiet"
+                                data-cr-confirm="Remove the {% if version.language %}{{ version.language|upper }}{% else %}all-languages{% endif %} version with its text? Its files stay in the media library." data-cr-confirm-label="Remove version">Remove</button>{% endif %}
+                    </div>
+                    <div class="cr-review">
+                        {% if version.status == "in_review" %}
+                        <p>Sent {{ version.sent_at|date:"d.m.Y" }}. Everyone listed has to approve:</p>
+                        <ul>{% for approval in vform.approvals %}<li><span>{{ approval.user.display_name }}</span><span class="cr-decision cr-decision-{{ approval.decision }}">{{ approval.get_decision_display }}</span></li>{% endfor %}</ul>
+                        {% if can_edit %}<button type="submit" name="then" value="withdraw:{{ version.id }}" class="cr-btn quiet" title="Take it back to change it. The client no longer sees it as waiting.">Take back</button>{% endif %}
+                        {% elif version.status == "approved" %}
+                        <p>Approved {{ version.approved_at|date:"d.m.Y" }} by {% for approval in vform.approvals %}{{ approval.user.display_name }}{% if not forloop.last %}, {% endif %}{% endfor %}. Changing the text or a file takes it back to draft.</p>
+                        {% elif version.status == "changes_requested" %}
+                        <p>{% for approval in vform.approvals %}{% if approval.decision == "changes_requested" %}{{ approval.user.display_name }} asked for changes; see the comments below. {% endif %}{% endfor %}Change it and send it again.</p>
+                        {% else %}
+                        <p>{% if vform.not_sendable %}Not ready to send: it {{ vform.not_sendable }}.{% else %}Not sent to the client yet.{% endif %}</p>
+                        {% endif %}
+                    </div>
+                    {% include "ads/_creative_assets.html" with errors=None %}
+                    {% for field in vform %}
+                    <div>
+                        <label class="cr-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                        {{ field }}
+                        {% for error in field.errors %}<p class="cr-error">{{ error }}</p>{% endfor %}
+                    </div>
+                    {% endfor %}
+                </section>
+                {% endwith %}
+                {% endfor %}
+            </div>
+        </div>
+        {% else %}
+        <div class="cr-versions-wrap">
+            <div class="cr-empty">
+                <p style="font-weight: 600; color: var(--text-primary);">This creative has no version yet.</p>
+                <p style="margin-top: 6px;">A version is the creative in one language: its text, its link and its files. Add the first language below. A creative that is the same everywhere, a picture without words, takes “All languages”.</p>
+            </div>
+        </div>
+        {% endif %}
+
+        {% if can_edit and version_forms and not free_languages %}
+        <p class="cr-add-language">{% if version_forms|length == 1 and not version_forms.0.instance.language %}This creative has one version for all languages. To give it a version per language, remove that one first.{% else %}Every language has a version.{% endif %}</p>
+        {% endif %}
+        {% if can_edit and free_languages %}
+        <div class="cr-add-language">
+            <span>Add a language:</span>
+            {% for code, label in free_languages %}<button type="submit" name="then" value="add:{{ code }}" class="cr-btn">{{ label }}</button>{% endfor %}
+            {% if version_forms %}
+            <label style="display: inline-flex; align-items: center; gap: 6px; margin-left: 8px;">starting from
+                <select class="cr-input" name="copy_from">
+                    <option value="">nothing</option>
+                    {% for vform in version_forms %}<option value="{{ vform.instance.id }}">a copy of {% if vform.instance.language %}{{ vform.instance.language|upper }}{% else %}All languages{% endif %}</option>{% endfor %}
+                </select>
+            </label>
+            {% endif %}
+        </div>
+        {% endif %}
+
+        {% if can_edit and version_forms %}
+        <dialog class="cr-dialog cr-send" id="cr-send" aria-labelledby="cr-send-title">
+            <h2 id="cr-send-title">Send “{{ creative.name }}” to the client</h2>
+            {% if client_contacts %}
+            <fieldset>
+                <legend>Languages</legend>
+                {% for vform in version_forms %}
+                <label><input type="checkbox" name="send_versions" value="{{ vform.instance.id }}" {% if vform.not_sendable %}disabled{% else %}checked{% endif %}>
+                    <span>{% if vform.instance.language %}{{ vform.instance.language|upper }}{% else %}All languages{% endif %}</span>
+                    <span class="cr-send-why">{{ vform.not_sendable }}</span></label>
+                {% endfor %}
+            </fieldset>
+            <fieldset>
+                <legend>Who has to approve</legend>
+                {% for contact in client_contacts %}
+                <label><input type="checkbox" name="approvers" value="{{ contact.id }}" checked><span>{{ contact.display_name }}</span><span class="cr-send-why">{{ contact.email }}</span></label>
+                {% endfor %}
+                <p class="cr-send-note">A language is approved once everyone ticked here has approved it. One request for changes sends it back to you.</p>
+            </fieldset>
+            <label class="cr-label" for="cr-send-note">Note to the client <span style="font-weight: 400;">(optional)</span></label>
+            <textarea class="cr-input" id="cr-send-note" name="send_note" rows="2"></textarea>
+            <div class="cr-confirm-actions">
+                <button type="button" class="cr-btn" data-cr-close>Cancel</button>
+                <button type="submit" name="then" value="send" class="btn-brand" style="width: auto; padding: 8px 18px;">Send for approval</button>
+            </div>
+            {% else %}
+            <p class="cr-send-note" style="margin-top: 8px;">This workspace has no client contacts yet, so there is nobody to send it to. Invite the people who approve for the client first.</p>
+            <div class="cr-confirm-actions">
+                <button type="button" class="cr-btn" data-cr-close>Close</button>
+                <a class="cr-btn" href="{% url 'client_portal_admin:client_list' workspace_id=workspace.id %}">Invite client contacts</a>
+            </div>
+            {% endif %}
+        </dialog>
+        {% endif %}
+
+        <section class="cr-talk" aria-labelledby="cr-talk-title">
+            <h2 id="cr-talk-title">Comments and approval history</h2>
+            {% if timeline %}
+            <ol>
+                {% for entry in timeline %}
+                <li>
+                    <div class="cr-talk-meta"><span class="cr-talk-who">{{ entry.who.display_name|default:"Someone" }}</span> {{ entry.what }}{% if entry.language %} · {{ entry.language }}{% endif %} · <time datetime="{{ entry.at|date:'c' }}">{{ entry.at|date:"d.m.Y H:i" }}</time>{% if entry.internal %} <span class="cr-chip">Team only</span>{% endif %}</div>
+                    {% if entry.text %}<p>{{ entry.text }}</p>{% endif %}
+                </li>
+                {% endfor %}
+            </ol>
+            {% else %}
+            <p class="cr-talk-empty">Nothing yet. What is sent, approved or asked for appears here, with the comments.</p>
+            {% endif %}
+            {% if can_edit %}
+            <div class="cr-talk-form">
+                <label class="cr-label" for="cr-comment">Add a comment</label>
+                <textarea class="cr-input" id="cr-comment" name="comment_body" rows="2"></textarea>
+                <div class="cr-talk-send">
+                    <select class="cr-input" name="comment_visibility" aria-label="Who sees the comment">
+                        <option value="internal">Team only</option>
+                        <option value="external">Team and client</option>
+                    </select>
+                    <button type="submit" name="then" value="comment" class="cr-btn">Add comment</button>
+                </div>
+            </div>
+            {% endif %}
+        </section>
+    </form>
+
+    <section class="cr-uses">
+        <h2>Used on</h2>
+        {% if uses %}
+        <ul>
+            {% for link in uses %}
+            <li><a href="{% url 'ads:plan_detail' workspace_id=workspace.id plan_id=link.row.plan_id %}">{{ link.row.plan.name }}</a>{% if link.row.phase %} · {{ link.row.phase.name }}{% endif %} · {{ link.row.name|default:"unnamed line" }}</li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p style="margin-top: 6px; max-width: 62ch; font-size: 0.8125rem; color: var(--text-secondary);">Not on a plan line yet. In a plan, double-click a line's Creative cell to use it there.</p>
+        {% endif %}
+    </section>
+
+    <dialog class="cr-dialog" id="cr-library" aria-labelledby="cr-library-title">
+        <div class="cr-dialog-head">
+            <h2 id="cr-library-title">Add from the media library</h2>
+            <button type="button" class="cr-btn quiet" data-cr-close>Close</button>
+        </div>
+        <div id="cr-library-body"></div>
+    </dialog>
+    <dialog class="cr-dialog cr-confirm" id="cr-confirm" aria-labelledby="cr-confirm-text">
+        <p id="cr-confirm-text"></p>
+        <div class="cr-confirm-actions">
+            <button type="button" class="cr-btn" data-cr-close>Cancel</button>
+            <button type="button" class="cr-btn danger" id="cr-confirm-go"></button>
+        </div>
+    </dialog>
+    <script src="{% static 'js/ads-creatives.js' %}"></script>
+</div>
+{% endtimezone %}
+{% endblock %}

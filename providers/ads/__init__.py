@@ -8,10 +8,12 @@ an ad platform cannot.
 from __future__ import annotations
 
 from .base import AdsProvider
+from .google import GoogleAdsProvider
 from .meta import MetaAdsProvider
 
 ADS_PROVIDER_REGISTRY: dict[str, type[AdsProvider]] = {
     "meta": MetaAdsProvider,
+    "google": GoogleAdsProvider,
 }
 
 

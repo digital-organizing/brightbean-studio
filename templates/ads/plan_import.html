@@ -54,6 +54,7 @@
                         <td style="padding: 12px 14px; text-align: left;" class="ap-txt">
                             <span style="font-weight: 600; color: var(--text-primary);">{{ sheet.name }}</span>
                             <div style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 2px;">{% if sheet.goal %}{{ sheet.goal }} · {% endif %}{{ sheet.phases|join:", "|default:"no phases" }}</div>
+                            {% if sheet.notes %}<div style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 2px; white-space: pre-line;">{{ sheet.notes }}</div>{% endif %}
                         </td>
                         <td style="padding: 12px 14px; white-space: nowrap;">{{ sheet.start_date|default:"–" }}{% if sheet.end_date %} to {{ sheet.end_date }}{% endif %}</td>
                         <td style="padding: 12px 14px;">{{ sheet.phases|length }}</td>

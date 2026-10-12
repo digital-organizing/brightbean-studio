@@ -44,7 +44,9 @@ HEADER_FIELDS = {
     "position": "position",
     "targeting": "targeting",
     "sprache": "language",
+    "sprachen": "language",
     "language": "language",
+    "languages": "language",
     "format": "format",
     "sujets": "creative",
     "sujet": "creative",
@@ -92,6 +94,9 @@ class ParsedSheet:
     vat_rate: str = ""
     start_date: str = ""
     end_date: str = ""
+    # Remarks in the sheet's header block that have no field of their own
+    # ("inkl. MwSt" beside the budget, a list of cantons), one per line.
+    notes: str = ""
     phases: list[str] = field(default_factory=list)
     lines: list[ParsedLine] = field(default_factory=list)
     # The sheet's own "Total:" and the sum of the lines read, for comparison.
@@ -250,7 +255,9 @@ def _parse_sheet(worksheet) -> ParsedSheet:
             in_table = seen_table = True
             continue
 
-        if _is_totals(cells):
+        # Only below a table: "inkl. MwSt" beside the budget in the header
+        # block is a remark, not the totals.
+        if seen_table and _is_totals(cells):
             _read_totals(sheet, cells)
             in_table = False
             continue
@@ -280,6 +287,14 @@ def _parse_sheet(worksheet) -> ParsedSheet:
         lines_total += _decimal(line.fields.get("budget")) or Decimal("0")
 
     sheet.lines_total = str(lines_total.quantize(Decimal("0.01")))
+    if not sheet.phases:
+        # No heading stands above the tables' own headings ("Testphase",
+        # "Welle 2" each directly over a table): then those are the plan's
+        # phases, which is what a plan is budgeted and reported by.
+        for line in sheet.lines:
+            line.phase, line.section = line.section, ""
+            if line.phase and line.phase not in sheet.phases:
+                sheet.phases.append(line.phase)
     if not (sheet.start_date and sheet.end_date):
         starts = sorted(line.fields["start_date"] for line in sheet.lines if line.fields.get("start_date"))
         ends = sorted(line.fields["end_date"] for line in sheet.lines if line.fields.get("end_date"))
@@ -293,7 +308,16 @@ def _read_meta(sheet: ParsedSheet, cells: dict[int, object]) -> None:
     label = _text(cells.get(0)).rstrip(":").lower()
     kind = META_LABELS.get(label)
     value = cells.get(1)
-    if kind is None or value is None:
+    # What stands beside the value, or in a row that is no known field, is
+    # kept as a remark on the plan rather than dropped.
+    known = kind is not None and value is not None
+    remark = "; ".join(_text(cells[column]) for column in sorted(cells) if column > 1 or not known)
+    if remark:
+        remark = f"{_text(cells[0]).rstrip(':')}: {remark}" if known else remark
+        # "Kantonstargeting:" and its list on the next row are one remark.
+        joiner = " " if sheet.notes.endswith(":") else "\n"
+        sheet.notes = joiner.join(filter(None, [sheet.notes, remark]))
+    if not known:
         return
     if kind == "client":
         sheet.client = _text(value)
@@ -356,8 +380,12 @@ def _read_line(cells, columns, note_columns, other_price) -> ParsedLine:
         elif column in note_columns:
             notes.append(_text(value))
 
-    if language:
-        # The grid has no language column; newer plans write it into the targeting.
+    # An objective is the platform's term; a line booked with a display network has none.
+    if plans.runs_on_meta(fields.get("publisher", "")) or plans.runs_on_google(fields.get("publisher", "")):
+        fields["objective"] = plans.guess_objective(fields.get("name", ""), fields.get("publisher", ""))
+    fields["languages"] = plans.guess_languages(fields.get("targeting", ""), fields.get("name", ""), language)
+    if language and not fields["languages"]:
+        # Not a split the grid's language column can hold: kept as the planner wrote it.
         fields["targeting"] = "\n".join(filter(None, [fields.get("targeting", ""), f"Sprache: {language}"]))
     cpm = _decimal(fields.get("planned_cpm"))
     if not fields.get("budget") and volume and cpm:
@@ -379,6 +407,7 @@ def create_plan(workspace, sheet: ParsedSheet, *, currency: str, user=None) -> A
         workspace=workspace,
         name=(sheet.name or sheet.title or "Imported plan")[:200],
         goal=sheet.goal,
+        notes=sheet.notes,
         currency=currency,
         total_budget=_decimal(sheet.budget),
         vat_rate=_decimal(sheet.vat_rate),

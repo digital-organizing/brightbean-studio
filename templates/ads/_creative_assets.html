@@ -1,0 +1,35 @@
+{# The files of one language version. Swapped in place after an upload or a removal. Expects: version, workspace, can_edit, errors. #}
+<div class="cr-assets" id="cr-assets-{{ version.id }}">
+    <div class="cr-tiles">
+        {% for asset in version.assets.all %}
+        <figure class="cr-tile">
+            {% include "ads/_creative_thumb.html" with media=asset.media %}
+            <figcaption title="{{ asset.media.filename|default:'This file was removed from the media library' }}">{% if asset.ratio %}{{ asset.ratio }}{% elif asset.media %}Reading size…{% else %}–{% endif %}</figcaption>
+            {% if can_edit %}
+            <button type="button" class="cr-tile-remove" aria-label="Remove {{ asset.media.filename|default:'this file' }}"
+                    hx-post="{% url 'ads:creative_asset_delete' workspace_id=workspace.id creative_id=version.creative_id version_id=version.id asset_id=asset.id %}"
+                    hx-target="#cr-assets-{{ version.id }}" hx-swap="outerHTML" hx-params="none">
+                <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>
+            </button>
+            {% endif %}
+        </figure>
+        {% empty %}
+        <p class="cr-assets-empty">No files yet. Add the picture or video once per format: square for the feed, upright for stories.</p>
+        {% endfor %}
+    </div>
+    {% if can_edit %}
+    <div class="cr-assets-actions">
+        <label class="cr-btn cr-add">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
+            Upload files
+            <input type="file" name="files" multiple accept="image/*,video/*" class="cr-file"
+                   hx-post="{% url 'ads:creative_assets' workspace_id=workspace.id creative_id=version.creative_id version_id=version.id %}"
+                   hx-trigger="change" hx-encoding="multipart/form-data" hx-params="files"
+                   hx-target="#cr-assets-{{ version.id }}" hx-swap="outerHTML" hx-indicator="#cr-assets-{{ version.id }}">
+        </label>
+        <button type="button" class="cr-btn quiet" data-cr-library="{% url 'ads:creative_library' workspace_id=workspace.id creative_id=version.creative_id version_id=version.id %}">From the media library</button>
+        <span class="cr-busy" role="status">Uploading…</span>
+    </div>
+    {% endif %}
+    {% for error in errors %}<p class="cr-error" role="alert">Not added. {{ error }}</p>{% endfor %}
+</div>

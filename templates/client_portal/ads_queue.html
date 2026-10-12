@@ -1,0 +1,97 @@
+{% extends "client_portal/portal_base.html" %}
+{% block title %}Approve ads - {{ workspace.name }}{% endblock %}
+
+{% block extra_head %}
+<style>
+    /* The client's ads queue. One creative per block, its languages side by
+       side so a translation is read across; stacked on a phone. */
+    .pa-page { max-width: 1120px; }
+    .pa-page h1 { font-size: 1.375rem; font-weight: 700; letter-spacing: -0.01em; color: var(--text-primary); }
+    .pa-lead { margin-top: 2px; max-width: 62ch; font-size: 0.875rem; color: var(--text-secondary); }
+    .pa-section { margin-top: 28px; }
+    .pa-section > h2 { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 0.8125rem; font-weight: 700; color: var(--text-secondary); }
+    .pa-count { padding: 1px 8px; font-size: 0.6875rem; font-weight: 700; color: #9a3412; background: #ffedd5; border-radius: 999px; }
+    .pa-card { margin-bottom: 20px; background: #fff; border: 1px solid var(--border, #e7e5e4); border-radius: 16px; overflow: hidden; }
+    .pa-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding: 16px 20px; border-bottom: 1px solid var(--border, #e7e5e4); }
+    .pa-card-head h3 { min-width: 0; font-size: 1.0625rem; font-weight: 700; color: var(--text-primary); overflow-wrap: anywhere; }
+    .pa-versions-wrap { overflow-x: auto; }
+    .pa-many { padding: 8px 20px 0; font-size: 0.8125rem; color: var(--text-secondary); }
+    @media (max-width: 720px) { .pa-many { display: none; } }
+    .pa-versions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(17rem, 1fr); grid-template-rows: repeat(7, auto); }
+    .pa-version { display: grid; grid-row: span 7; grid-template-rows: subgrid; min-width: 0; border-left: 1px solid var(--neutral-100, #f5f5f4); }
+    .pa-version:first-child { border-left: 0; }
+    .pa-version > * { min-width: 0; padding: 8px 20px; overflow-wrap: anywhere; }
+    .pa-versions:has(.pa-version:nth-child(4)) { grid-auto-columns: 19rem; }
+    .pa-version-head { display: flex; align-items: center; gap: 8px; padding-block: 12px; background: var(--surface-1, #fafaf9); }
+    .pa-version-head h4 { font-size: 0.9375rem; font-weight: 700; color: var(--text-primary); }
+    .pa-chip { padding: 2px 9px; font-size: 0.6875rem; font-weight: 700; color: var(--text-secondary); background: var(--surface-2, #f5f5f4); border-radius: 999px; white-space: nowrap; }
+    .pa-waiting { color: #9a3412; background: #ffedd5; }
+    .pa-ok { color: #166534; background: #dcfce7; }
+    .pa-back { color: #854d0e; background: #fef9c3; }
+    .pa-media { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 14px; }
+    .pa-file { position: relative; display: block; width: 116px; height: 116px; overflow: hidden; background: var(--surface-2, #f5f5f4); border: 1px solid var(--border, #e7e5e4); border-radius: 10px; }
+    .pa-file img { width: 100%; height: 100%; object-fit: contain; }
+    .pa-video { display: flex; align-items: center; justify-content: center; height: 100%; font-size: 0.8125rem; font-weight: 600; color: var(--text-secondary); }
+    .pa-ratio { position: absolute; left: 6px; bottom: 6px; padding: 1px 6px; font-size: 0.6875rem; font-weight: 700; font-variant-numeric: tabular-nums; color: #fff; background: rgb(28 25 23 / 0.72); border-radius: 6px; }
+    .pa-file:hover { border-color: var(--primary); }
+    .pa-page :is(a, button, summary, textarea):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+    .pa-page ::selection { background: color-mix(in srgb, var(--primary) 22%, #fff); }
+    .pa-label { display: block; margin-bottom: 2px; font-size: 0.6875rem; font-weight: 700; color: var(--text-secondary); }
+    .pa-field p { font-size: 0.9375rem; line-height: 1.5; color: var(--text-primary); overflow-wrap: anywhere; }
+    .pa-text { white-space: pre-line; }
+    .pa-strong { font-weight: 700; }
+    .pa-field a { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
+    .pa-none, .pa-field .pa-none { font-size: 0.875rem; color: var(--text-secondary); }
+    .pa-decide { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; padding-block: 14px 18px; }
+    .pa-btn { display: inline-flex; align-items: center; padding: 8px 16px; font: inherit; font-size: 0.8125rem; font-weight: 700; color: var(--text-primary); background: #fff; border: 1px solid var(--border, #d6d3d1); border-radius: 999px; cursor: pointer; list-style: none; }
+    .pa-btn::-webkit-details-marker { display: none; }
+    .pa-btn:hover { background: var(--surface-1, #fafaf9); }
+    .pa-approve { color: #fff; background: #15803d; border-color: #15803d; }
+    .pa-approve:hover { background: #166534; }
+    .pa-send { margin-top: 8px; color: #fff; background: var(--text-primary); border-color: var(--text-primary); }
+    .pa-send:hover { background: #000; }
+    .pa-changes[open] { flex-basis: 100%; }
+    .pa-changes form { margin-top: 10px; }
+    .pa-changes textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; font: inherit; font-size: 0.9375rem; color: var(--text-primary); border: 1px solid var(--border, #d6d3d1); border-radius: 10px; resize: vertical; caret-color: var(--primary); }
+    .pa-others { flex-basis: 100%; font-size: 0.8125rem; line-height: 1.5; color: var(--text-secondary); }
+    .pa-history { padding: 12px 20px; border-top: 1px solid var(--border, #e7e5e4); font-size: 0.8125rem; color: var(--text-secondary); }
+    .pa-history summary { font-weight: 700; cursor: pointer; }
+    .pa-history ol { margin: 8px 0 0; padding: 0; list-style: none; }
+    .pa-history li { padding: 7px 0; border-top: 1px solid var(--neutral-100, #f5f5f4); }
+    .pa-history p { margin-top: 2px; max-width: 70ch; font-size: 0.875rem; color: var(--text-primary); white-space: pre-line; overflow-wrap: anywhere; }
+    .pa-who { font-weight: 700; color: var(--text-primary); }
+    .pa-empty { max-width: 56ch; padding: 48px 0; font-size: 0.9375rem; line-height: 1.55; color: var(--text-secondary); }
+    .pa-empty strong { display: block; color: var(--text-primary); }
+    .htmx-request.pa-btn { opacity: 0.6; pointer-events: none; }
+    @media (max-width: 720px) {
+        .pa-versions { display: block; }
+        .pa-version { display: block; border-left: 0; border-top: 1px solid var(--border, #e7e5e4); }
+        .pa-version:first-child { border-top: 0; }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="pa-page" hx-trigger="portalAction from:body" hx-get="{% url 'client_portal:ads_queue' %}" hx-target="#pa-list" hx-select="#pa-list" hx-swap="outerHTML">
+    <h1>Ads for your approval</h1>
+    <p class="pa-lead">Each ad is shown per language with its pictures, text and link. Approve a language, or say what should change. Nothing runs before everyone who has to approve has done so.</p>
+
+    <div id="pa-list">
+        {% if pending %}
+        <section class="pa-section" aria-labelledby="pa-pending">
+            <h2 id="pa-pending">Waiting for you <span class="pa-count">{{ pending|length }}</span></h2>
+            {% for card in pending %}{% include "client_portal/_ad_card.html" %}{% endfor %}
+        </section>
+        {% endif %}
+        {% if decided %}
+        <section class="pa-section" aria-labelledby="pa-decided">
+            <h2 id="pa-decided">Already decided</h2>
+            {% for card in decided %}{% include "client_portal/_ad_card.html" %}{% endfor %}
+        </section>
+        {% endif %}
+        {% if not pending and not decided %}
+        <p class="pa-empty"><strong>No ads are waiting for you.</strong>When the team sends you an ad to approve, you get an email and it appears here.</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

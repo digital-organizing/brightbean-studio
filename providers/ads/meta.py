@@ -8,17 +8,20 @@ call the Marketing API. This client takes a user or system-user token carrying
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
 import logging
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
+from urllib.parse import urlencode
 
 import httpx
 
 from providers.base import REQUEST_TIMEOUT
 from providers.exceptions import APIError, ProviderError, RateLimitError, TokenExpiredError
+from providers.meta_oauth import facebook_login_params
 
 from .base import AdsProvider
 from .types import AdAccountInfo, AdAccountProbe, AdsTokenInfo, CampaignInfo, SpendRow
@@ -26,6 +29,10 @@ from .types import AdAccountInfo, AdAccountProbe, AdsTokenInfo, CampaignInfo, Sp
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://graph.facebook.com/v25.0"
+LOGIN_URL = "https://www.facebook.com/v25.0/dialog/oauth"
+TOKEN_URL = f"{BASE_URL}/oauth/access_token"
+# What a person grants when they connect their own account to push with.
+PERSONAL_SCOPES = ["ads_management", "ads_read", "business_management"]
 
 AD_ACCOUNTS_PAGE_SIZE = 100
 CAMPAIGNS_PAGE_SIZE = 200
@@ -229,6 +236,141 @@ class MetaAdsProvider(AdsProvider):
     # HTTP
     # ------------------------------------------------------------------
 
+    # ------------------------------------------------------------------
+    # A person's own login
+    # ------------------------------------------------------------------
+
+    def login_url(self, redirect_uri: str, state: str, config_id: str = "") -> str:
+        """Where to send a person to log in and grant the ads permissions."""
+        params = facebook_login_params(
+            client_id=self.app_id, redirect_uri=redirect_uri, state=state, scopes=PERSONAL_SCOPES, config_id=config_id
+        )
+        return f"{LOGIN_URL}?{urlencode(params)}"
+
+    def exchange_code(self, code: str, redirect_uri: str) -> str:
+        """Turn the code the login came back with into a long-lived user token (about 60 days)."""
+        app = {"client_id": self.app_id, "client_secret": self.app_secret}
+        short = self._token(self._request("GET", TOKEN_URL, params={**app, "code": code, "redirect_uri": redirect_uri}))
+        long_lived = self._request(
+            "GET", TOKEN_URL, params={**app, "grant_type": "fb_exchange_token", "fb_exchange_token": short}
+        )
+        return self._token(long_lived)
+
+    def _token(self, response: httpx.Response) -> str:
+        token = response.json().get("access_token")
+        if not token:
+            raise APIError("Meta returned no access token", platform=self.platform_name)
+        return str(token)
+
+    def user_name(self, access_token: str) -> str:
+        """The name of the person a user token belongs to; "" if Meta does not say."""
+        try:
+            return str(
+                self._request("GET", f"{BASE_URL}/me", access_token=access_token, params={"fields": "name"})
+                .json()
+                .get("name")
+                or ""
+            )
+        except ProviderError:
+            return ""
+
+    # ------------------------------------------------------------------
+    # Creating
+    # ------------------------------------------------------------------
+
+    def create_campaign(self, access_token: str, account_id: str, payload: dict, *, validate_only: bool = False) -> str:
+        """Create a campaign and return its id. The caller sets ``status``; this client never activates."""
+        return self._create(f"act_{account_id}/campaigns", access_token, payload, validate_only)
+
+    def create_adset(self, access_token: str, account_id: str, payload: dict, *, validate_only: bool = False) -> str:
+        """Create an ad set in the campaign named by ``payload["campaign_id"]`` and return its id."""
+        return self._create(f"act_{account_id}/adsets", access_token, payload, validate_only)
+
+    def list_pages(self, access_token: str) -> list[dict]:
+        """The Facebook pages this token may run ads as."""
+        fields = "id,name,tasks,instagram_business_account{id,username}"
+        entries = self._get_all("me/accounts", access_token, {"fields": fields, "limit": 200})
+        return [
+            {
+                "id": str(entry["id"]),
+                "name": str(entry.get("name") or ""),
+                # The Instagram account connected to the page, which its ads can also run as.
+                "instagram": str((entry.get("instagram_business_account") or {}).get("id") or ""),
+                "instagram_name": str((entry.get("instagram_business_account") or {}).get("username") or ""),
+            }
+            for entry in entries
+            if "ADVERTISE" in (entry.get("tasks") or [])
+        ]
+
+    def minimum_daily_budget(self, access_token: str, account_id: str, currency: str) -> int | None:
+        """Meta's least daily budget for an ad set billed by impressions, for the account's currency.
+
+        A spend cap on an ad set must cover this for every day of its flight.
+        """
+        entries = self._get_all(f"act_{account_id}/minimum_budgets", access_token, {"limit": 500})
+        for entry in entries:
+            if str(entry.get("currency", "")).upper() == currency.upper():
+                return _to_int(entry.get("min_daily_budget_imp"))
+        return None
+
+    def create_creative(self, access_token: str, account_id: str, payload: dict, *, validate_only: bool = False) -> str:
+        """Create an ad creative (what an ad shows) and return its id."""
+        return self._create(f"act_{account_id}/adcreatives", access_token, payload, validate_only)
+
+    def create_ad(self, access_token: str, account_id: str, payload: dict, *, validate_only: bool = False) -> str:
+        """Create an ad in the ad set named by ``payload["adset_id"]`` and return its id."""
+        return self._create(f"act_{account_id}/ads", access_token, payload, validate_only)
+
+    def upload_image(self, access_token: str, account_id: str, filename: str, content: bytes) -> str:
+        """Put a picture into the ad account's image library and return its hash."""
+        body = {"bytes": base64.b64encode(content).decode("ascii"), "name": filename}
+        data = self._request(
+            "POST", f"{BASE_URL}/act_{account_id}/adimages", access_token=access_token, json=body, timeout=120
+        ).json()
+        images = data.get("images") or {}
+        first: dict = next(iter(images.values()), {}) if isinstance(images, dict) else {}
+        if not first.get("hash"):
+            raise APIError("Meta returned no hash for the uploaded picture", platform=self.platform_name)
+        return str(first["hash"])
+
+    def update_object(self, access_token: str, object_id: str, payload: dict) -> None:
+        """Change fields of an existing campaign or ad set."""
+        self._request("POST", f"{BASE_URL}/{object_id}", access_token=access_token, json=payload)
+
+    # ------------------------------------------------------------------
+    # Reading what exists, for a line that was pushed
+    # ------------------------------------------------------------------
+
+    def get_campaign(self, access_token: str, campaign_id: str) -> dict | None:
+        """A campaign as it stands on Meta; None when it no longer exists."""
+        fields = "id,name,status,effective_status,objective,lifetime_budget,daily_budget,special_ad_categories"
+        try:
+            data = self._request(
+                "GET", f"{BASE_URL}/{campaign_id}", access_token=access_token, params={"fields": fields}
+            ).json()
+        except APIError as exc:
+            # Graph answers a deleted or unknown object with code 100 and subcode 33.
+            if (exc.raw_response or {}).get("error", {}).get("error_subcode") == 33:
+                return None
+            raise
+        return data if data.get("id") else None
+
+    def list_adsets(self, access_token: str, campaign_id: str) -> list[dict]:
+        fields = (
+            "id,name,status,effective_status,start_time,end_time,lifetime_spend_cap,targeting{locales},promoted_object"
+        )
+        return self._get_all(f"{campaign_id}/adsets", access_token, {"fields": fields, "limit": 200})
+
+    def list_ads(self, access_token: str, campaign_id: str) -> list[dict]:
+        return self._get_all(f"{campaign_id}/ads", access_token, {"fields": "id,name,status,adset_id", "limit": 500})
+
+    def _create(self, path: str, access_token: str, payload: dict, validate_only: bool) -> str:
+        # ``validate_only`` has Meta check the request and create nothing; it
+        # then answers ``{"success": true}`` without an id.
+        body = {**payload, "execution_options": ["validate_only"]} if validate_only else payload
+        data = self._request("POST", f"{BASE_URL}/{path}", access_token=access_token, json=body).json()
+        return str(data.get("id") or "")
+
     def _get_all(self, path: str, access_token: str, params: dict) -> list[dict]:
         """Walk every page of a Graph list edge and return the raw entries."""
         entries: list[dict] = []
@@ -275,6 +417,11 @@ class MetaAdsProvider(AdsProvider):
         error: dict = raw_error if isinstance(raw_error, dict) else {}
         code = error.get("code")
         message = error.get("message") or response.text[:500]
+        # "Invalid parameter" alone helps nobody; Meta's own explanation for
+        # people is in these two fields when it has one.
+        explained = " ".join(filter(None, [error.get("error_user_title"), error.get("error_user_msg")]))
+        if explained:
+            message = f"{message}. {explained}"
 
         if code in THROTTLE_ERROR_CODES:
             return RateLimitError(

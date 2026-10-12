@@ -6,6 +6,11 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 
+# Currencies without a smaller unit: an amount in "minor units" is the amount itself.
+ZERO_DECIMAL_CURRENCIES = frozenset(
+    {"CLP", "COP", "CRC", "HUF", "ISK", "IDR", "JPY", "KRW", "PYG", "TWD", "VND"},
+)
+
 
 @dataclass
 class AdsTokenInfo:

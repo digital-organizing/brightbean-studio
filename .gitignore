@@ -221,3 +221,4 @@ theme/static/css/dist/
 
 # Local reference material (client documents); never committed
 /reference/
+.secrets

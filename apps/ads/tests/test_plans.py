@@ -5,9 +5,23 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
+from django.db import IntegrityError, transaction
+from django.db.models import ProtectedError
 
 from apps.ads import plans
-from apps.ads.models import AdAccount, AdCampaign, AdPlan, AdPlanPhase, AdPlanRow, SpendSnapshot
+from apps.ads.models import (
+    AdAccount,
+    AdCampaign,
+    AdCreative,
+    AdCreativeAsset,
+    AdCreativeVersion,
+    AdPlan,
+    AdPlanPhase,
+    AdPlanRow,
+    AdPlanRowCreative,
+    SpendSnapshot,
+)
+from apps.media_library.models import MediaAsset
 from apps.workspaces.models import Workspace
 
 
@@ -519,3 +533,156 @@ def test_renaming_a_section_sets_the_exact_name_and_can_merge_two_spellings(plan
     for ids in ([str(uuid_mod.uuid4())], ["junk"], []):
         with pytest.raises(plans.RowError):
             plans.set_section(plan, ids, "X")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "typed, stored, shown",
+    [
+        (
+            "DE 7000 / FR 2'000.00 / IT: 1000",
+            [
+                {"code": "de", "amount": "7000.00"},
+                {"code": "fr", "amount": "2000.00"},
+                {"code": "it", "amount": "1000.00"},
+            ],
+            "DE 7000 / FR 2000 / IT 1000",
+        ),
+        # A split in percent, as the spreadsheet plans write it, becomes amounts of the line's cost.
+        (
+            "DE: 70% / \nFR: 20 / IT: 10",
+            [
+                {"code": "de", "amount": "7000.00"},
+                {"code": "fr", "amount": "2000.00"},
+                {"code": "it", "amount": "1000.00"},
+            ],
+            "DE 7000 / FR 2000 / IT 1000",
+        ),
+        ("de, fr", [{"code": "de", "amount": None}, {"code": "fr", "amount": None}], "DE / FR"),
+        ("d/f/i", [{"code": c, "amount": None} for c in ("de", "fr", "it")], "DE / FR / IT"),
+        ("DE 2499.5", [{"code": "de", "amount": "2499.50"}], "DE 2499.50"),
+        # Only French is capped, as in the agency's campaigns.
+        (
+            "DE / FR 2000 / IT",
+            [{"code": "de", "amount": None}, {"code": "fr", "amount": "2000.00"}, {"code": "it", "amount": None}],
+            "DE / FR 2000 / IT",
+        ),
+    ],
+)
+def test_a_lines_languages_are_stored_with_an_amount_each_and_shown_as_text(plan, typed, stored, shown):
+    row = plans.create_row(plan, {"budget": "10000", "languages": typed})
+
+    assert row.settings["languages"] == stored
+    assert plans.serialize_one(row)["languages"] == shown
+    # The grid's own text reads back as the same split (undo sends it).
+    plans.apply_row_changes(row, {"languages": shown})
+    assert row.settings["languages"] == stored
+
+
+@pytest.mark.django_db
+def test_a_split_in_percent_without_a_cost_keeps_the_languages_only(plan):
+    row = plans.create_row(plan, {"languages": "DE 70% / FR 30%"})
+
+    assert row.settings["languages"] == [{"code": "de", "amount": None}, {"code": "fr", "amount": None}]
+    assert plans.serialize_one(row)["language_split"] == [
+        {"code": "de", "amount": None},
+        {"code": "fr", "amount": None},
+    ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("typed", ["DE 70% / FR 20%", "DE 70% / FR", "DE / DE", "Deutsch", "XX 100", "DE 70 FR 30"])
+def test_a_language_split_that_does_not_add_up_or_names_no_language_is_refused(plan, typed):
+    row = AdPlanRow(plan=plan)
+
+    assert "languages" in _errors(row, {"languages": typed})
+
+
+@pytest.mark.django_db
+def test_clearing_the_languages_removes_the_split(plan):
+    row = plans.create_row(plan, {"languages": "DE / FR"})
+
+    plans.apply_row_changes(row, {"languages": ""})
+
+    assert "languages" not in row.settings and plans.serialize_one(row)["languages"] == ""
+
+
+@pytest.mark.parametrize(
+    "targeting, name, stated, expected",
+    [
+        (
+            "Broad\nDE: 70% / \nFR: 20 / IT: 10",
+            "fb-ig_awareness_phase1_broad_feedads_dfi",
+            "",
+            "DE 70% / FR 20% / IT 10%",
+        ),
+        ("Broad", "fb-ig_awareness_phase1_broad_feedads_df", "", "DE / FR"),
+        ("Age: 45+", "youtube_views", "DE/FR", "DE / FR"),
+        ("DE: 70% / FR: 20", "x_d", "", "DE"),  # shares that do not add up: fall back to the name
+        ("Rubrik: News", "goldbach_display", "", ""),
+    ],
+)
+def test_an_imported_lines_languages_are_read_from_where_the_sheet_has_them(targeting, name, stated, expected):
+    assert plans.guess_languages(targeting, name, stated) == expected
+
+
+@pytest.mark.django_db
+def test_a_duplicated_plan_uses_the_same_creatives(plan, phase):
+    creative = AdCreative.objects.create(workspace=plan.workspace, name="Keyvisual")
+    row = plans.create_row(plan, {"phase": str(phase.id), "name": "a"})
+    AdPlanRowCreative.objects.create(row=row, creative=creative, languages=["de"])
+
+    copy = plans.duplicate_plan(plan)
+
+    link = AdPlanRowCreative.objects.get(row__plan=copy)
+    assert (link.creative, link.languages) == (creative, ["de"])
+    assert AdCreative.objects.count() == 1
+    assert AdPlanRowCreative.objects.filter(row__plan=plan).count() == 1
+
+
+@pytest.mark.django_db
+def test_a_creative_has_one_version_per_language_and_cannot_be_deleted_while_a_line_uses_it(plan):
+    creative = AdCreative.objects.create(workspace=plan.workspace, name="Keyvisual")
+    AdCreativeVersion.objects.create(creative=creative, language="de")
+    row = plans.create_row(plan, {"name": "a"})
+    AdPlanRowCreative.objects.create(row=row, creative=creative)
+
+    with pytest.raises(IntegrityError), transaction.atomic():
+        AdCreativeVersion.objects.create(creative=creative, language="de")
+    with pytest.raises(ProtectedError):
+        creative.delete()
+    assert AdCreativeVersion.objects.get().status == "draft"
+
+
+@pytest.mark.parametrize(
+    "width, height, expected",
+    [
+        (1080, 1080, "1:1"),
+        (1080, 1350, "4:5"),
+        (1080, 1920, "9:16"),
+        (1920, 1080, "16:9"),
+        (1200, 628, "1.91:1"),
+        (1000, 700, "1000×700"),
+        (0, 0, ""),
+    ],
+)
+def test_an_assets_format_is_read_from_its_file(width, height, expected):
+    asset = AdCreativeAsset(media=MediaAsset(width=width, height=height))
+
+    assert asset.ratio == expected
+
+
+@pytest.mark.django_db
+def test_a_lines_objective_is_one_of_the_platforms_and_can_be_read_from_its_name(plan):
+    row = plans.create_row(plan, {"objective": "leads"})
+    assert row.settings["objective"] == "OUTCOME_LEADS" and plans.serialize_one(row)["objective"] == "OUTCOME_LEADS"
+    assert "objective" in _errors(row, {"objective": "Go viral"})
+    assert "objective" in _errors(row, {"objective": "a"})  # Awareness or App promotion
+    plans.apply_row_changes(row, {"objective": "Aw"})
+    assert row.settings["objective"] == "OUTCOME_AWARENESS"
+    plans.apply_row_changes(row, {"objective": ""})
+    assert "objective" not in row.settings
+
+    assert plans.guess_objective("fb-ig_action-conversions_sammelphase_open_leadads_dfi") == "OUTCOME_LEADS"
+    assert plans.guess_objective("fb-ig_awareness-reach_phase1_broad_feedads_dfi") == "OUTCOME_AWARENESS"
+    assert plans.guess_objective("goldbach_display") == ""

@@ -1,0 +1,81 @@
+{# One creative in the client's ads queue: its languages side by side. Expects: card, workspace. #}
+{% load tz %}{% timezone workspace.effective_timezone|default:"UTC" %}
+<article class="pa-card" aria-labelledby="pa-c-{{ card.creative.id }}">
+    <header class="pa-card-head">
+        <h3 id="pa-c-{{ card.creative.id }}">{{ card.creative.name }}</h3>
+        {% if card.waiting > 1 %}
+        <button type="button" class="pa-btn pa-approve" hx-post="{% url 'client_portal:ads_approve_all' creative_id=card.creative.id %}" hx-swap="none">Approve all {{ card.waiting }} languages</button>
+        {% endif %}
+    </header>
+    {% if card.versions|length > 3 %}<p class="pa-many">{{ card.versions|length }} languages. Scroll sideways to see them all.</p>{% endif %}
+    <div class="pa-versions-wrap">
+        <div class="pa-versions">
+            {% for item in card.versions %}
+            {% with version=item.version %}
+            <section class="pa-version" aria-label="{{ item.label }}">
+                <div class="pa-version-head">
+                    <h4>{{ item.label }}</h4>
+                    {% if item.mine %}<span class="pa-chip pa-waiting">Waiting for you</span>
+                    {% elif version.status == "approved" %}<span class="pa-chip pa-ok">Approved</span>
+                    {% elif version.status == "in_review" %}<span class="pa-chip">You approved</span>
+                    {% elif version.status == "changes_requested" %}<span class="pa-chip pa-back">Back with the team</span>
+                    {% else %}<span class="pa-chip">Being reworked</span>{% endif %}
+                </div>
+                <div class="pa-media">
+                    {% for asset in item.assets %}
+                    {% if asset.media %}
+                    <a class="pa-file" href="{{ asset.media.file.url }}" target="_blank" rel="noopener" title="Open {{ asset.media.filename }} in full size">
+                        {% if asset.media.thumbnail %}<img src="{{ asset.media.thumbnail.url }}" alt="{{ asset.media.filename }}" loading="lazy">
+                        {% elif asset.media.is_image or asset.media.media_type == "gif" %}<img src="{{ asset.media.file.url }}" alt="{{ asset.media.filename }}" loading="lazy">
+                        {% else %}<span class="pa-video">Video</span>{% endif %}
+                        <span class="pa-ratio">{{ asset.ratio|default:"Open" }}</span>
+                    </a>
+                    {% endif %}
+                    {% empty %}<p class="pa-none">No picture or video.</p>
+                    {% endfor %}
+                </div>
+                <div class="pa-field"><span class="pa-label">Text</span>{% if version.primary_text %}<p class="pa-text">{{ version.primary_text }}</p>{% else %}<p class="pa-none">–</p>{% endif %}</div>
+                <div class="pa-field"><span class="pa-label">Headline</span><p class="pa-strong">{{ version.headline|default:"–" }}</p></div>
+                <div class="pa-field"><span class="pa-label">Description</span><p>{{ version.description|default:"–" }}</p></div>
+                <div class="pa-field"><span class="pa-label">Link and button</span>
+                    <p>{% if version.link_url %}<a href="{{ version.link_url }}" target="_blank" rel="noopener nofollow">{{ version.link_url }}</a>{% else %}–{% endif %}{% if version.call_to_action %} · {{ version.get_call_to_action_label }}{% endif %}</p>
+                </div>
+                <div class="pa-decide">
+                    {% if item.mine %}
+                    <button type="button" class="pa-btn pa-approve" hx-post="{% url 'client_portal:ads_approve' version_id=version.id %}" hx-swap="none">Approve {{ item.label }}</button>
+                    <details class="pa-changes">
+                        <summary class="pa-btn">Request changes</summary>
+                        <form hx-post="{% url 'client_portal:ads_request_changes' version_id=version.id %}" hx-swap="none">
+                            <label class="pa-label" for="pa-comment-{{ version.id }}">What should change?</label>
+                            <textarea id="pa-comment-{{ version.id }}" name="comment" rows="3" required></textarea>
+                            <button type="submit" class="pa-btn pa-send">Send to the team</button>
+                        </form>
+                    </details>
+                    {% if item.others_waiting or item.others_approved %}<p class="pa-others">{% if item.others_approved %}Already approved: {{ item.others_approved|join:", " }}. {% endif %}{% if item.others_waiting %}Also has to approve: {{ item.others_waiting|join:", " }}.{% endif %}</p>{% endif %}
+                    {% elif version.status == "in_review" %}
+                    <p class="pa-others">Still waiting for {{ item.others_waiting|join:", " }}.</p>
+                    {% elif version.status == "approved" %}
+                    <p class="pa-others">Approved by everyone on {{ version.approved_at|date:"d.m.Y" }}.</p>
+                    {% elif item.my_decision == "changes_requested" %}
+                    <p class="pa-others">You asked for changes. It comes back here when the team has reworked it.</p>
+                    {% else %}
+                    <p class="pa-others">The team is reworking it. It comes back here for approval.</p>
+                    {% endif %}
+                </div>
+            </section>
+            {% endwith %}
+            {% endfor %}
+        </div>
+    </div>
+    {% if card.timeline %}
+    <details class="pa-history">
+        <summary>Comments and history ({{ card.timeline|length }})</summary>
+        <ol>
+            {% for entry in card.timeline %}
+            <li><span class="pa-who">{{ entry.who.display_name|default:"The team" }}</span> {{ entry.what }}{% if entry.language %} · {{ entry.language }}{% endif %} · {{ entry.at|date:"d.m.Y H:i" }}{% if entry.text %}<p>{{ entry.text }}</p>{% endif %}</li>
+            {% endfor %}
+        </ol>
+    </details>
+    {% endif %}
+</article>
+{% endtimezone %}

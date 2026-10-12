@@ -21,3 +21,21 @@ def run_ads_sync_cycle():
     failed = sum(1 for r in results if r.error)
     if results:
         logger.info("Ads sync cycle completed - %d account(s), %d failed", len(results), failed)
+
+    # The same hourly beat reminds client contacts who have left an ad waiting.
+    from apps.ads.review import remind_waiting_approvers
+
+    try:
+        reminded = remind_waiting_approvers()
+    except Exception:
+        logger.exception("Could not send creative approval reminders")
+    else:
+        if reminded:
+            logger.info("Reminded %d client contact(s) of creatives waiting for approval", reminded)
+
+    from apps.ads.connect import remind_expiring
+
+    try:
+        remind_expiring()
+    except Exception:
+        logger.exception("Could not send Meta connection expiry reminders")

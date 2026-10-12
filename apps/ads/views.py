@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import json
+import logging
 
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
+from django.db.models import ProtectedError
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -12,11 +16,25 @@ from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
 from apps.members.decorators import require_permission
+from apps.members.models import WorkspaceMembership
+from providers.exceptions import ProviderError
 
-from . import plan_import, plans
-from .forms import AdPlanForm
-from .models import AdAccount, AdConnection, AdPlan, AdPlanPhase, AdPlanRow, AdPlanView
+from . import connect, creatives, plan_import, plans, push, review
+from .forms import AdPlanForm, AdPlanSettingsForm
+from .models import (
+    AdAccount,
+    AdConnection,
+    AdCreative,
+    AdCreativeAsset,
+    AdCreativeVersion,
+    AdPlan,
+    AdPlanPhase,
+    AdPlanRow,
+    AdPlanView,
+)
 from .reporting import build_overview
+
+logger = logging.getLogger(__name__)
 
 RANGE_CHOICES = (7, 30, 90, 365)
 DEFAULT_RANGE = 30
@@ -135,14 +153,14 @@ def plan_detail(request: HttpRequest, workspace_id, plan_id) -> HttpResponse:
 def _plan_detail_context(request: HttpRequest, plan: AdPlan) -> dict:
     workspace = request.workspace  # type: ignore[attr-defined]
     can_edit = _can_edit_plans(request) and not plan.is_archived
-    accounts = AdAccount.objects.filter(workspace=workspace).order_by("name")
+    accounts = AdAccount.objects.filter(workspace=workspace).select_related("connection").order_by("name")
     rows_url = reverse("ads:plan_rows", kwargs={"workspace_id": workspace.id, "plan_id": plan.id})
     return {
         "workspace": workspace,
         "plan": plan,
         "can_edit": can_edit,
         "can_manage": _can_edit_plans(request),
-        "form": AdPlanForm(instance=plan),
+        "form": AdPlanSettingsForm(instance=plan),
         "settings_open": False,
         "grid_config": {
             "rowsUrl": rows_url,
@@ -165,6 +183,11 @@ def _plan_detail_context(request: HttpRequest, plan: AdPlan) -> dict:
             "kpis": plans.KPI_SUGGESTIONS,
             "accounts": {str(a.id): a.name or a.platform_account_id for a in accounts},
             "linkOptions": plans.link_options(workspace.id),
+            "languages": plans.LANGUAGES,
+            "objectives": plans.OBJECTIVES,
+            "accountPlatforms": {str(a.id): a.connection.platform for a in accounts},
+            "pagesUrl": reverse("ads:meta_pages", kwargs={"workspace_id": workspace.id}),
+            "creativesUrl": reverse("ads:creative_list", kwargs={"workspace_id": workspace.id}),
         },
     }
 
@@ -186,7 +209,7 @@ def plan_update(request: HttpRequest, workspace_id, plan_id) -> HttpResponse:
             return redirect("ads:plan_list", workspace_id=plan.workspace_id)
         return redirect("ads:plan_detail", workspace_id=plan.workspace_id, plan_id=plan.id)
 
-    form = AdPlanForm(request.POST, instance=plan)
+    form = AdPlanSettingsForm(request.POST, instance=plan)
     if form.is_valid():
         form.save()
         return redirect("ads:plan_detail", workspace_id=plan.workspace_id, plan_id=plan.id)
@@ -491,3 +514,444 @@ def plan_views(request: HttpRequest, workspace_id) -> JsonResponse:
 def plan_view(request: HttpRequest, workspace_id, view_id) -> JsonResponse:
     get_object_or_404(AdPlanView, id=view_id, workspace=request.workspace).delete()  # type: ignore[attr-defined]
     return JsonResponse({})
+
+
+@login_required
+@require_permission("view_ads")
+@require_http_methods(["GET", "PUT"])
+def plan_row_creatives(request: HttpRequest, workspace_id, plan_id, row_id) -> JsonResponse:
+    """GET: the workspace's creatives, for picking. PUT: the creatives of this line."""
+    if request.method == "GET":
+        plan = _get_plan(request, plan_id)
+        row = get_object_or_404(AdPlanRow, id=row_id, plan=plan)
+        library = creatives.summaries(plan.workspace_id)
+        # What the plan's own cell says ("Keyvisual, Snippets"), matched to the
+        # library by name so an imported line is linked with a tick.
+        text = (row.settings or {}).get("creative", "")
+        named = {plans.section_key(name): name for name in plans.names_in_text(text)}
+        known = {plans.section_key(item["creative"].name) for item in library}
+        return JsonResponse(
+            {
+                "text": text,
+                "unmatched": [name for key, name in named.items() if key not in known],
+                "creatives": [
+                    {
+                        "id": str(item["creative"].id),
+                        "name": item["creative"].name,
+                        "url": reverse(
+                            "ads:creative_detail",
+                            kwargs={"workspace_id": plan.workspace_id, "creative_id": item["creative"].id},
+                        ),
+                        "cover": creatives.thumbnail_url(item["cover"]),
+                        "versions": [{"label": v["label"], "state": v["code"]} for v in item["versions"]],
+                        "formats": item["formats"],
+                        "suggested": plans.section_key(item["creative"].name) in named,
+                    }
+                    for item in library
+                ],
+            }
+        )
+    # Reading the list needs ``view_ads`` (the decorator); changing it is an edit.
+    if not _can_edit_plans(request):
+        return JsonResponse({"errors": {"creatives": "You cannot change this plan."}}, status=403)
+    plan, refusal = _editable_plan(request, plan_id)
+    if refusal:
+        return refusal
+    row = get_object_or_404(AdPlanRow, id=row_id, plan=plan)
+    data = _json_body(request)
+    if data is None or not isinstance(data.get("creatives"), list):
+        return _bad_request({"creatives": "Expected a list of creatives."})
+    ids = list(data["creatives"])
+    # Names from the plan's cell that the library does not have yet are made
+    # there, empty, and put on the line in the same step.
+    for name in data.get("create") or []:
+        name = str(name).strip()[:200]
+        if name:
+            made = AdCreative.objects.create(workspace=plan.workspace, name=name, created_by_id=request.user.pk)
+            ids.append(str(made.id))
+    try:
+        plans.set_row_creatives(row, ids)
+    except plans.RowError as exc:
+        return _bad_request(exc.errors)
+    return JsonResponse({"row": plans.serialize_one(row)})
+
+
+def _can_push(request: HttpRequest) -> bool:
+    return bool(request.workspace_membership.effective_permissions.get("push_ads", False))  # type: ignore[attr-defined]
+
+
+@login_required
+@require_permission("manage_ad_plans")
+@require_http_methods(["GET", "POST"])
+def plan_row_push(request: HttpRequest, workspace_id, plan_id, row_id) -> JsonResponse:
+    """GET: what pushing this line would create. POST: have Meta check it, or create it, paused."""
+    plan = _get_plan(request, plan_id)
+    row = get_object_or_404(AdPlanRow.objects.select_related("plan", "ad_account__connection"), id=row_id, plan=plan)
+    can_push = _can_push(request) and not plan.is_archived
+    if request.method == "GET":
+        try:
+            built = push.prepare(row, request.user)
+        except push.PushError as exc:
+            return _bad_request({"push": str(exc)})
+        preview = push.describe(built, request.user)
+        here = reverse("ads:plan_detail", kwargs={"workspace_id": plan.workspace_id, "plan_id": plan.id})
+        return JsonResponse(
+            {
+                "preview": preview,
+                "canPush": can_push,
+                "connectUrl": reverse("ads:meta_connect", kwargs={"workspace_id": plan.workspace_id}) + f"?next={here}",
+                "disconnectUrl": reverse("ads:meta_disconnect", kwargs={"workspace_id": plan.workspace_id}),
+            }
+        )
+    if not can_push:
+        return JsonResponse(
+            {"errors": {"push": "You may not create campaigns in this workspace's ad accounts."}}, status=403
+        )
+    data = _json_body(request) or {}
+    if data.get("action") == "check":
+        try:
+            return JsonResponse({"problem": push.check(row, request.user)})
+        except push.PushError as exc:
+            return _bad_request({"push": str(exc)})
+    if data.get("action") != "push":
+        return _bad_request({"push": "Unknown action."})
+
+    problem = ""
+    before = row.push_logs.count()
+    try:
+        push.execute(row, request.user)
+    except push.PushError as exc:
+        problem = str(exc)
+    row.refresh_from_db()
+    log = row.push_logs.first() if row.push_logs.count() > before else None
+    if problem and (log is None or not row.platform_campaign_id):
+        return _bad_request({"push": problem})
+    account = row.ad_account
+    sent = log.request if log else {}
+    return JsonResponse(
+        {
+            "row": plans.serialize_one(row),
+            # What exists is reported as such, with what went wrong after it.
+            "problem": problem,
+            "account": (account.name or account.platform_account_id) if account else "",
+            "campaign_id": row.platform_campaign_id,
+            "campaign_action": (sent.get("campaign") or {}).get("action", ""),
+            "adsets": (log.result if log else {}).get("adsets", {}),
+            "ads": (log.result if log else {}).get("ads", {}),
+            "all_adsets": row.pushed_adsets,
+            "platform": "google" if push.on_google(row) else "meta",
+            # The campaigns just made, so the Linked to cell can name them without a reload.
+            "linkOptions": plans.link_options(plan.workspace_id).get(str(account.id), []) if account else [],
+            "campaigns": (log.result if log else {}).get("campaigns", {}),
+            "noAdsets": push.build(row, user=request.user).no_adsets,
+            "manager_url": "https://ads.google.com/aw/campaigns"
+            if push.on_google(row)
+            else "https://adsmanager.facebook.com/adsmanager/manage/campaigns"
+            + (f"?act={account.platform_account_id}" if account else ""),
+        }
+    )
+
+
+@login_required
+@require_permission("manage_ad_plans")
+@require_POST
+def plan_row_pull(request: HttpRequest, workspace_id, plan_id, row_id) -> JsonResponse:
+    """Take over, for a linked line, what the campaign on Meta now says: budget, flight, language caps."""
+    plan, refusal = _editable_plan(request, plan_id)
+    if refusal:
+        return refusal
+    row = get_object_or_404(AdPlanRow.objects.select_related("plan", "ad_account__connection"), id=row_id, plan=plan)
+    try:
+        changes = push.pull(row)
+    except push.PushError as exc:
+        return _bad_request({"pull": str(exc)})
+    if changes:
+        row.save()
+    return JsonResponse({"row": plans.serialize_one(row), "changes": changes})
+
+
+@login_required
+@require_permission("manage_ad_plans")
+def meta_pages(request: HttpRequest, workspace_id) -> JsonResponse:
+    """The Facebook pages that can be advertised for: the agency's, and the signed-in person's own."""
+    workspace = request.workspace  # type: ignore[attr-defined]
+    return JsonResponse({"pages": connect.reachable_pages(workspace, request.user)})
+
+
+@login_required
+@require_permission("push_ads")
+def meta_connect(request: HttpRequest, workspace_id) -> HttpResponse:
+    """Send the signed-in person to Meta to connect their own account."""
+    workspace = request.workspace  # type: ignore[attr-defined]
+    fallback = reverse("ads:plan_list", kwargs={"workspace_id": workspace.id})
+    wanted = request.GET.get("next", "")
+    # Only back into this workspace's ads pages, never to an address from outside.
+    next_url = wanted if wanted.startswith(f"/workspace/{workspace.id}/ads/") else fallback
+    return redirect(connect.begin(request, workspace, next_url))
+
+
+@login_required
+def meta_callback(request: HttpRequest) -> HttpResponse:
+    """Where Meta sends the person back. Not under a workspace: the address is registered with Meta."""
+    try:
+        state = connect.read_state(request, request.GET.get("state", ""))
+    except connect.ConnectError as exc:
+        messages.error(request, str(exc))
+        return redirect("/")
+    back = state["next"]
+    if request.GET.get("error") or not request.GET.get("code"):
+        messages.error(request, "Meta was not connected: the login was cancelled or refused.")
+        return redirect(back)
+    membership = (
+        WorkspaceMembership.objects.filter(user_id=str(request.user.pk), workspace_id=state["workspace"])
+        .select_related("workspace__organization", "custom_role")
+        .first()
+    )
+    if membership is None or not membership.effective_permissions.get("push_ads", False):
+        return HttpResponse(status=403)
+    try:
+        stored = connect.finish(
+            request.user, membership.workspace.organization, request.GET["code"], connect.callback_url(request)
+        )
+    except (connect.ConnectError, ProviderError) as exc:
+        messages.error(request, f"Meta was not connected. {exc}")
+        return redirect(back)
+    until = f" until {stored.token_expires_at:%d.%m.%Y}" if stored.token_expires_at else ""
+    messages.success(
+        request,
+        f"Your Meta account{' (' + stored.subject_name + ')' if stored.subject_name else ''} is connected{until}.",
+    )
+    return redirect(back)
+
+
+@login_required
+@require_permission("push_ads")
+@require_POST
+def meta_disconnect(request: HttpRequest, workspace_id) -> JsonResponse:
+    """Forget the signed-in person's own Meta token."""
+    own = connect.personal_token(request.user, request.workspace.organization_id)  # type: ignore[attr-defined]
+    if own:
+        own.delete()
+    return JsonResponse({"ok": True})
+
+
+# ---------------------------------------------------------------------------
+# Creatives
+# ---------------------------------------------------------------------------
+
+
+def _get_creative(request: HttpRequest, creative_id) -> AdCreative:
+    return get_object_or_404(AdCreative, id=creative_id, workspace=request.workspace)  # type: ignore[attr-defined]
+
+
+def _get_version(request: HttpRequest, creative_id, version_id) -> AdCreativeVersion:
+    return get_object_or_404(AdCreativeVersion, id=version_id, creative=_get_creative(request, creative_id))
+
+
+@login_required
+@require_permission("view_ads")
+@require_http_methods(["GET", "POST"])
+def creative_list(request: HttpRequest, workspace_id) -> HttpResponse:
+    """GET: the workspace's creatives. POST: create one and open it."""
+    workspace = request.workspace  # type: ignore[attr-defined]
+    can_edit = _can_edit_plans(request)
+    form = creatives.AdCreativeForm(request.POST or None)
+    if request.method == "POST":
+        if not can_edit:
+            return HttpResponse(status=403)
+        if form.is_valid():
+            creative = form.save(commit=False)
+            creative.workspace = workspace
+            creative.created_by = request.user
+            creative.save()
+            return redirect("ads:creative_detail", workspace_id=workspace.id, creative_id=creative.id)
+    return render(
+        request,
+        "ads/creative_list.html",
+        {"workspace": workspace, "summaries": creatives.summaries(workspace.id), "form": form, "can_edit": can_edit},
+    )
+
+
+def _creative_context(request: HttpRequest, creative: AdCreative, form=None, version_forms=None) -> dict:
+    version_forms = version_forms if version_forms is not None else creatives.version_forms(creative)
+    for version_form in version_forms:
+        version = version_form.instance
+        # Where the version stands with the client, for its column's heading.
+        version_form.approvals = list(version.approvals.select_related("user"))
+        version_form.not_sendable = review.not_sendable(version)
+    return {
+        "workspace": request.workspace,  # type: ignore[attr-defined]
+        "creative": creative,
+        "form": form or creatives.AdCreativeForm(instance=creative),
+        "version_forms": version_forms,
+        "client_contacts": review.client_contacts(request.workspace),  # type: ignore[attr-defined]
+        "can_send": any(not version_form.not_sendable for version_form in version_forms),
+        "timeline": review.timeline(creative),
+        "free_languages": creatives.free_languages(creative),
+        "uses": creatives.uses(creative),
+        "can_edit": _can_edit_plans(request),
+    }
+
+
+@login_required
+@require_permission("view_ads")
+@require_http_methods(["GET", "POST"])
+def creative_detail(request: HttpRequest, workspace_id, creative_id) -> HttpResponse:
+    """One creative: its name and, side by side, its language versions.
+
+    POST saves all of it. The page's other actions (add a language, remove
+    one, delete the creative) are buttons of the same form, sent as ``then``:
+    what was typed is saved first, so no action throws text away.
+    """
+    creative = _get_creative(request, creative_id)
+    if request.method == "GET":
+        return render(request, "ads/creative_detail.html", _creative_context(request, creative))
+    if not _can_edit_plans(request):
+        return HttpResponse(status=403)
+
+    form = creatives.AdCreativeForm(request.POST, instance=creative)
+    version_forms = creatives.version_forms(creative, request.POST, editor=request.user)
+    if not (form.is_valid() and all(version_form.is_valid() for version_form in version_forms)):
+        context = _creative_context(request, creative, form, version_forms)
+        return render(request, "ads/creative_detail.html", context, status=400)
+    form.save()
+    was_out = {vf.instance.id for vf in version_forms if vf.instance.status in ("in_review", "approved")}
+    for version_form in version_forms:
+        version_form.save()
+    # Saying it plainly: a change has just ended an approval or a round with the client.
+    reverted = [
+        creatives.language_label(vf.instance.language)
+        for vf in version_forms
+        if vf.instance.id in was_out and vf.instance.status == "draft"
+    ]
+    if reverted:
+        messages.warning(
+            request,
+            f"{', '.join(reverted)} changed, so {'it is a draft' if len(reverted) == 1 else 'they are drafts'} again "
+            "and must be sent to the client anew.",
+        )
+
+    action, _, argument = request.POST.get("then", "").partition(":")
+    here = redirect("ads:creative_detail", workspace_id=workspace_id, creative_id=creative.id)
+    versions = {str(version.id): version for version in creative.versions.all()}
+    if action == "add":
+        source = versions.get(request.POST.get("copy_from", ""))
+        try:
+            added = creatives.add_version(creative, argument, source)
+            messages.success(request, f"The {creatives.language_label(added.language)} version was added.")
+        except (ValueError, ValidationError) as exc:
+            messages.error(request, str(exc))
+    elif action == "remove":
+        version = versions.get(argument)
+        if version:
+            label = creatives.language_label(version.language)
+            version.delete()
+            messages.success(request, f"The {label} version was removed.")
+    elif action == "send":
+        chosen = [versions[key] for key in request.POST.getlist("send_versions") if key in versions]
+        wanted = set(request.POST.getlist("approvers"))
+        approvers = [user for user in review.client_contacts(creative.workspace) if str(user.id) in wanted]
+        try:
+            review.send_to_client(chosen, approvers, request.user, request.POST.get("send_note", ""))
+        except review.ReviewError as exc:
+            messages.error(request, str(exc))
+        else:
+            names = ", ".join(user.display_name for user in approvers)
+            messages.success(request, f"Sent to {names} for approval. They get an email with a link.")
+    elif action == "withdraw":
+        version = versions.get(argument)
+        try:
+            if version:
+                review.withdraw(version, request.user)
+                messages.success(
+                    request, f"The {creatives.language_label(version.language)} version is back with you as a draft."
+                )
+        except review.ReviewError as exc:
+            messages.error(request, str(exc))
+    elif action == "comment":
+        try:
+            review.add_comment(
+                creative,
+                request.user,
+                request.POST.get("comment_body", ""),
+                external=request.POST.get("comment_visibility") == "external",
+            )
+        except review.ReviewError as exc:
+            messages.error(request, str(exc))
+    elif action == "delete":
+        try:
+            creative.delete()
+        except ProtectedError:
+            messages.error(
+                request, "This creative is used on plan lines. Take it off those lines first; they are listed below."
+            )
+            return here
+        messages.success(request, f"“{creative.name}” was deleted.")
+        return redirect("ads:creative_list", workspace_id=workspace_id)
+    else:
+        messages.success(request, "Creative saved.")
+    return here
+
+
+def _render_assets(request: HttpRequest, version: AdCreativeVersion, errors: list[str] | None = None) -> HttpResponse:
+    return render(
+        request,
+        "ads/_creative_assets.html",
+        {"workspace": request.workspace, "version": version, "can_edit": True, "errors": errors or []},  # type: ignore[attr-defined]
+    )
+
+
+@login_required
+@require_permission("manage_ad_plans")
+@require_POST
+def creative_assets(request: HttpRequest, workspace_id, creative_id, version_id) -> HttpResponse:
+    """Add files to a version: uploads, or files already in the media library."""
+    workspace = request.workspace  # type: ignore[attr-defined]
+    version = _get_version(request, creative_id, version_id)
+    errors: list[str] = []
+    for uploaded in request.FILES.getlist("files")[:20]:
+        try:
+            creatives.attach_upload(version, uploaded, request.user)
+        except ValidationError as exc:
+            errors.append(f"{uploaded.name}: {' '.join(exc.messages)}")
+        except OSError:
+            # The storage itself refused (a full or unwritable disk): say so
+            # at the files instead of failing the page.
+            logger.exception("Could not store an uploaded creative file")
+            errors.append(f"{uploaded.name}: the file could not be stored on the server.")
+    media_ids = request.POST.getlist("media")
+    if media_ids:
+        try:
+            chosen = list(creatives.library_media_by_ids(workspace, media_ids))
+        except (ValidationError, ValueError):
+            chosen = []
+        for media in chosen:
+            creatives.attach_media(version, media, request.user)
+    return _render_assets(request, version, errors)
+
+
+@login_required
+@require_permission("manage_ad_plans")
+@require_POST
+def creative_asset_delete(request: HttpRequest, workspace_id, creative_id, version_id, asset_id) -> HttpResponse:
+    version = _get_version(request, creative_id, version_id)
+    creatives.remove_asset(get_object_or_404(AdCreativeAsset, id=asset_id, version=version), request.user)
+    return _render_assets(request, version)
+
+
+@login_required
+@require_permission("manage_ad_plans")
+def creative_library(request: HttpRequest, workspace_id, creative_id, version_id) -> HttpResponse:
+    """The media library's pictures and videos, to pick from for a version."""
+    version = _get_version(request, creative_id, version_id)
+    query = request.GET.get("q", "").strip()
+    return render(
+        request,
+        "ads/_creative_library.html",
+        {
+            "workspace": request.workspace,  # type: ignore[attr-defined]
+            "version": version,
+            "query": query,
+            "media": creatives.library_media(request.workspace, query),  # type: ignore[attr-defined]
+        },
+    )

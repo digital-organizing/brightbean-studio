@@ -50,6 +50,13 @@
                            {% if request.resolver_match.url_name == 'approval_queue' %}style="background: var(--primary); color: white;"{% else %}style="color: var(--text-secondary);"{% endif %}>
                             Approvals
                         </a>
+                        {% if ADS_ENABLED %}
+                        <a href="{% url 'client_portal:ads_queue' %}"
+                           class="px-3 py-1.5 text-[0.8125rem] font-medium rounded-full transition-colors {% if request.resolver_match.url_name == 'ads_queue' %}text-white{% else %}hover:bg-black/[0.04]{% endif %}"
+                           {% if request.resolver_match.url_name == 'ads_queue' %}style="background: var(--primary); color: white;"{% else %}style="color: var(--text-secondary);"{% endif %}>
+                            Ads
+                        </a>
+                        {% endif %}
                         <a href="{% url 'client_portal:published' %}"
                            class="px-3 py-1.5 text-[0.8125rem] font-medium rounded-full transition-colors {% if request.resolver_match.url_name == 'published' %}text-white{% else %}hover:bg-black/[0.04]{% endif %}"
                            {% if request.resolver_match.url_name == 'published' %}style="background: var(--primary); color: white;"{% else %}style="color: var(--text-secondary);"{% endif %}>
@@ -81,6 +88,13 @@
                    {% if request.resolver_match.url_name == 'approval_queue' %}style="background: var(--primary);"{% else %}style="color: var(--text-secondary);"{% endif %}>
                     Approvals
                 </a>
+                {% if ADS_ENABLED %}
+                <a href="{% url 'client_portal:ads_queue' %}"
+                   class="px-3 py-1.5 text-[0.8125rem] font-medium rounded-full flex-shrink-0 transition-colors {% if request.resolver_match.url_name == 'ads_queue' %}text-white{% else %}hover:bg-black/[0.04]{% endif %}"
+                   {% if request.resolver_match.url_name == 'ads_queue' %}style="background: var(--primary);"{% else %}style="color: var(--text-secondary);"{% endif %}>
+                    Ads
+                </a>
+                {% endif %}
                 <a href="{% url 'client_portal:published' %}"
                    class="px-3 py-1.5 text-[0.8125rem] font-medium rounded-full flex-shrink-0 transition-colors {% if request.resolver_match.url_name == 'published' %}text-white{% else %}hover:bg-black/[0.04]{% endif %}"
                    {% if request.resolver_match.url_name == 'published' %}style="background: var(--primary);"{% else %}style="color: var(--text-secondary);"{% endif %}>

@@ -108,7 +108,13 @@ if settings.INTELLIGENCE_ENABLED:
 
 # Ads module — mounted only when ADS_ENABLED is set.
 if settings.ADS_ENABLED:
-    urlpatterns += [path("workspace/<uuid:workspace_id>/ads/", include("apps.ads.urls"))]
+    from apps.ads.views import meta_callback
+
+    urlpatterns += [
+        path("workspace/<uuid:workspace_id>/ads/", include("apps.ads.urls")),
+        # Where Meta returns a person who connects their own account; registered with Meta, so not per workspace.
+        path("ads/meta/callback/", meta_callback, name="ads_meta_callback"),
+    ]
 
 # ---------------------------------------------------------------------------
 # User-uploaded media.

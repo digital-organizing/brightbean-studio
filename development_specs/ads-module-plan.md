@@ -61,7 +61,7 @@ Answers to the open questions in section 7 of the investigation, confirmed on
 | 6 | API and MCP | `apps/api/routers/ads.py` for plans, rows and spend; matching MCP tools |
 | 6b | Platform options in the grid (Meta first) | Sync saved and custom audiences per assigned ad account; an "Audience" pick on the line beside the free targeting text; Position and KPI as picks from Meta's fixed lists; see section 10 |
 | 7 | Full campaign building in the studio | Audience, placement and bidding editors per platform; targeting search against the platform; validation before push |
-| 8 | Google push and TikTok | Separate row types for Search and Performance Max; TikTok client once Marketing API access is approved |
+| 8 | Google push and TikTok | Google Search and Display push built 2026-10-05, not yet accepted by Google (section 7); Performance Max and YouTube open; TikTok client once Marketing API access is approved |
 
 Phase 2 comes before the planner because it exercises platform access, gives
 reporting immediately, and cannot spend money.
@@ -206,17 +206,126 @@ spending limit, all writable through `ads_management`.
 
 ## 7. Google Ads access
 
-From the investigation, not yet checked against current docs.
+Checked against Google's developer docs on 2026-10-05; this replaces the
+investigation's notes, which described a process Google has since ended.
 
-- Apply for Basic access on the developer token from the manager account. A new
-  token only reaches test accounts.
-- Add the `adwords` scope to the existing Google OAuth client.
-- Create a test manager account so the client can be built before Basic access
-  is granted.
-- While the consent screen is in Testing, refresh tokens expire after 7 days.
+- **No developer token any more.** Developer tokens were sunset on 2026-09-09.
+  API access now belongs to a Google Cloud project and is managed in the Google
+  Cloud Console; applications made in a manager account's API Center are no
+  longer processed. A manager account is only needed to reach several ad
+  accounts through one login.
+- **Access levels** (per Cloud project): Test (automatic on enabling the Google
+  Ads API; test accounts only), Explorer (real accounts, 2'880 operations a day,
+  may be granted automatically on application), Basic (15'000 a day, needs brand
+  verification of the project), Standard (unlimited, manual review of about ten
+  business days).
+- **Credentials:** Google's setup guide has the project create a service
+  account and a JSON key. Like Meta's system user it does not expire and
+  reaches only the ad accounts it is given access to.
+- **YouTube:** the API reads and reports on Video campaigns but cannot create
+  or change them. YouTube ads can be created by API only as Demand Gen or
+  Performance Max campaigns.
+- **Built on 2026-10-05, read-only:** `providers/ads/google.py` (REST, API
+  v25, no developer token header), `AdPlatform.GOOGLE`, and
+  `manage.py connect_google_ads <key file> --save --assign <customer>=<workspace>`.
+  The connection stores the service account's JSON key (encrypted) where
+  Meta's stores a token; a bearer token is signed from it on demand. The
+  existing sync, overview and plan linking work unchanged: campaigns with
+  their channel (SEARCH, VIDEO, DISPLAY) as "objective", delivery per ad group
+  and day, a campaign without ad groups as one row. Tried against the
+  agency's own account: 41 campaigns and a year of spend, monthly totals
+  matching Google's to within a few Rappen (amounts are rounded per row).
+- **Decided 2026-10-05:** on Google a plan line becomes one campaign per
+  language (the account's own campaigns are named `..._d`, `..._DE`).
+- **YouTube and Demand Gen (read on 2026-10-05):** Demand Gen is a different
+  product, not a way to create the agency's YouTube buys by API. It bids on
+  clicks or conversions only, has no bumper or non-skippable formats and no
+  placement or topic targeting, and also runs on Discover, Gmail and Maps. In
+  the agency's account 21 of 29 Video campaigns are reach buys on target CPM
+  (four of them non-skippable) and the rest are bought per view; Search is
+  where most of the money went.
+- **Push for Search and Display (built 2026-10-05, `apps/ads/push_google.py`):**
+  a line on a Google Ads account becomes one campaign per language, paused and
+  empty (ad groups, keywords and ads are made in Google Ads). Each campaign
+  gets the plan's prefix and the line's name ending in the language letter,
+  the line's dates, its language and Switzerland, and a daily budget: the
+  language's amount (or an even share of what the others leave of the line's
+  cost) divided by the days of the flight, cut to whole Rappen. Settings
+  follow the agency's own campaigns as read from the account: own daily
+  budget (not shared), standard delivery, people present in the country,
+  Search on Google and its search partners, Display on the display network.
+  Bidding is Maximise clicks, the one that needs no conversion tracking and no
+  bid per ad group. Google's required declaration on EU political advertising
+  is sent as "does not contain", because the campaigns are aimed at
+  Switzerland only; the preview says so. Campaign, budget and criteria go in
+  one `googleAds:mutate` call, which Google takes whole or not at all.
+- **The line's campaign type** is its Objective: Search, Display and Video were
+  added to that list, and an import guesses it from the publisher and the
+  name. A Meta objective on a Google account, or the reverse, is refused in
+  words.
+- **Several campaigns per line:** `AdPlanRow.pushed_campaigns` holds the
+  campaign of each language and `platform_campaign_id` the first; the line's
+  delivered figures add them up (`plans.campaign_ids`), and the Linked to cell
+  says "+ N more". They count only while the line is linked to one of them.
+- **Pushing again** changes name, end, start (only of a campaign that has not
+  begun) and daily budget where they differ, creates the campaign of a
+  language added since or removed in Google Ads, and never the status. A
+  campaign whose flight has begun keeps its start, and its daily budget is
+  worked out from that start, so it does not drift from day to day.
+- **Amounts are budgets on Google, not caps:** amounts that add up to more
+  than the line's cost are refused, less is allowed with a note, and the
+  Languages panel says so on a Google line ("Even share" where Meta says "No
+  cap"). A language taken off the line keeps its campaign and its budget; the
+  preview says to pause or remove it in Google Ads.
+- **In the dialog:** "Check with Google" is offered for a first push and for
+  changes; a name over 255 characters is refused; a flight already under way
+  starts new campaigns today and says so.
+- **Checked on 2026-10-05:** tests against a stand-in, a click-through in a
+  headless browser against the same stand-in, and an independent hands-on
+  review whose seven defects were fixed (the fixes were rechecked by the
+  author only). Not seen in a browser: running campaigns, shared budgets,
+  partial failures.
+- **Same safeguards as Meta:** `push_ads`, the workspace's own account,
+  `allow_push` per account (off for the agency's Google account), a log entry
+  per push. In addition the preview reads the service account's role in the
+  account and refuses a read-only one before anything is sent.
+- **State on 2026-10-05:** the service account is **read-only** in the agency's
+  account, so Google refused even a validate-only request
+  (`ACTION_NOT_PERMITTED`). The request format is therefore **not yet accepted
+  by Google**; it is covered by tests against a stand-in only. Once the
+  account gives it Standard access, "Check with Google" validates without
+  creating.
+- **Not built for Google:** YouTube (Video campaigns cannot be created through
+  the API; such a line is created in Google Ads and linked), "Sync from
+  Google" (taking over changes made there), ad groups, keywords, ads, and
+  targeting beyond language and country. The plan's special ad categories,
+  pages and Instagram accounts are Meta's and play no part.
+- **YouTube, next idea (user, 2026-10-05):** DV360 has no API for this, but a
+  Structured Data File can be uploaded there by hand: the studio would write
+  the SDF for a YouTube line. Videos could be uploaded to the YouTube channel
+  so the ads can refer to them.
 
 ## 8. Still open
 
+- **Waiting on the agency (state on 2026-10-05):**
+  - Google: give the service account Standard access in the agency's account
+    (Google Ads, Admin, Access and security). Then run "Check with Google"
+    first; switching `allow_push` on for that account and any real write
+    there need an explicit go-ahead.
+  - Google: confirm the EU political advertising declaration ("does not
+    contain", Switzerland only) also for plans declared political.
+  - YouTube: whether DV360 is a seat the agency buys through, before an SDF
+    export for YouTube lines is built.
+  - Meta: switch the Meta app to Live. Until then no ad can be created and
+    the ad requests are unverified. Videos on Meta are deferred.
+  - Repository: `main` holds the planner locally and is not pushed. The
+    GitHub repository is public and `apps/ads/tests/test_plan_import.py`
+    uses fixture names that match a client's file; decide on renaming them
+    before pushing.
+  - Everything after the planner (creatives, approval, push to Meta, own Meta
+    connection, Google sync and push) is uncommitted on branch
+    `ads-creatives`, with migrations ads 0006 to 0015 and notifications 0006
+    and 0007.
 - Ask upstream about a generic approval target and outbound webhooks
   (investigation, section 5).
 - Whether the Meta comment fetch covers comments on ads and dark posts.
@@ -306,8 +415,8 @@ From the investigation, not yet checked against current docs.
 - **Formats:** amounts are shown as 140’000.00 and dates as 11.08.2025 on all
   ads pages. Date cells in the grid are typed as text (15.09.2025, 15.9.25,
   15092025, or 15.9. for the line's year); what is not a date keeps the editor
-  open instead of being stored. The phase headings and the plan settings still
-  use native date inputs, which follow the browser's own locale.
+  open instead of being stored. Phase headings use the same typed dates. The
+  plan settings still use native date inputs, which follow the browser's locale.
 - **Keyboard entry:** as in a spreadsheet. The cells are one Tab stop. Arrows
   move the selected cell, typing or F2 starts an edit. Tab and Shift+Tab
   always move sideways (wrapping to the next line), storing a cell being
@@ -331,6 +440,181 @@ From the investigation, not yet checked against current docs.
   refused value is explained at the field.
 - **A reload keeps the planner's place:** scroll position, selected cell and
   keyboard focus survive undo, redo, adding a line and phase actions.
+- **Languages on a line:** a line is the campaign and each language an ad set
+  (campaign `..._df`, ad sets `..._d` and `..._f`). The campaign carries the
+  line's cost as its lifetime budget; a language's amount is an optional
+  spend cap for its ad set, as in the agency's own campaigns (on a Google Ads
+  account each language is a campaign and the amount its budget; section 7). The Languages
+  cell opens a panel with one row per language: a language picker and a cap.
+  Every change is stored at once and is undone like a cell. As text the cell
+  reads `DE / FR 2000 / IT`; `DE 70% / FR 30%` is turned into caps of the
+  cost. The import reads the languages from a "Sprache" column, from the
+  targeting text or from the letters the name ends in.
+- **Objective:** an attribute of the line (Awareness, Traffic, Engagement,
+  Leads, App promotion, Sales; and Google's campaign types Search, Display,
+  Video), a column in the Platform group. The import guesses it from the name
+  for lines that run on Meta, and from the publisher and the name for Google.
+- **Special ad categories:** a multi-select in Plan settings, declared on
+  every campaign pushed from the plan, with country CH.
+- **Push to Meta (campaign and ad sets):** `apps/ads/push.py`, opened from a
+  line's menu. A preview shows the campaign (prefix plus line name, objective,
+  lifetime budget, categories) and one ad set per language (locale targeting
+  on CH, flight, optional spend cap), and lists what stands in the way.
+  "Check with Meta" has Meta validate the campaign without creating it.
+  Creating needs the new `push_ads` permission (owner, manager) and an ad
+  account with `allow_push` on; everything is created paused, the line is
+  linked to the campaign, the ad set ids are kept on the line, and every
+  attempt is recorded in `AdPushLog`. A push that fails after the campaign
+  exists says what exists. Ad sets are built for Awareness and Traffic; the
+  other objectives need a page, pixel or app and get the campaign only. Ads
+  are not created yet. `allow_push` has no page; it is set in the database
+  and is on for the "Test" account only.
+- **Push, learned from the first real runs:** a language's cap must cover
+  Meta's least daily budget for every day of the flight (CHF 0.84 a day on
+  the Test account, read from `minimum_budgets` and remembered for a day);
+  the preview blocks a lower cap before anything is created. A push that
+  stopped at a refused ad set is finished by pushing again: the campaign it
+  made is kept and only the missing ad sets are created. A campaign that gets
+  no ad sets (objective other than Awareness or Traffic) says so where the ad
+  sets would be listed. Prefix and line name are joined with an underscore.
+- **Pages:** the Facebook page ads run as is set on the plan (Plan settings):
+  one page for all languages and, optionally, a page per language, because a
+  client's campaign can run as a German, a French and an Italian page (seen
+  in the Mietpreis campaigns, each with its own Instagram account). The
+  fields offer the pages the agency's connection and the person's own
+  connection may advertise for. Leads campaigns now get their ad sets
+  (`LEAD_GENERATION`, form on Facebook, the language's page as promoted
+  object); Meta accepted that shape and refused only because the test page
+  has not accepted its lead generation terms. Engagement, Sales and App
+  promotion still get the campaign only. Instagram accounts and ads are not
+  handled yet.
+- **Pushing again, ads, and syncing back (2026-10-05):**
+  - A push is repeatable. For a line it already put on Meta it reads what is
+    there, changes what differs (campaign name and budget; an ad set's name,
+    dates and cap), creates ad sets for added languages and ads for creatives
+    approved since, and never touches whether something runs or is paused.
+    It removes nothing: an ad set whose language left the line stays. Only
+    campaigns a push created are changed; one linked by hand is refused.
+  - Ads: for Awareness and Traffic campaigns, one ad per linked creative and
+    language whose version is approved, has a picture, a link and a page.
+    Pictures are uploaded once per ad account. A version with a 9:16 picture
+    and another shape gets one ad with a picture per placement; otherwise a
+    plain link ad. The button is one of Meta's (`CALLS_TO_ACTION`), the ad
+    runs as the plan's page and Instagram account for its language. Videos,
+    and ads of Leads campaigns (they need a lead form), are not sent.
+  - **Not yet possible in practice:** Meta refuses ad creatives from an app in
+    development mode ("It must be in public to create this ad"). The Meta app
+    has to be switched to Live before any ad can be created; the two ad
+    payloads have therefore not been accepted by Meta yet.
+  - "Sync from Meta" on a linked line (any campaign, also one made by hand;
+    read-only on Meta) takes over the campaign's lifetime budget as the cost,
+    the ad sets' earliest start and latest end as the flight, and each ad
+    set's spend cap as its language's cap; ad sets are matched to languages
+    by what was pushed, their locales, or the letter their name ends in. One
+    step to undo.
+- **Tried against Meta on 2026-10-05 (Test account):** a campaign with two
+  ad sets was created paused and read back as built (locales, cap, flight).
+  A campaign declared as political was created too, but its ad sets were
+  refused: the system user is "not authorized to run ads about social issues,
+  elections or politics"; Meta wants an ad account user who has completed its
+  ID confirmation. Two paused test campaigns named `2026_zz-claude-test_...`
+  are left in the Test account.
+- **Political ad sets need a person's token (confirmed 2026-10-05):** the same
+  ad set, sent as validate-only with the token of an ID-confirmed person, was
+  accepted by Meta (`manage.py check_meta_political`). So plans with the
+  political category must be pushed with a personal connection; the system
+  user stays for everything else and for the sync.
+- **A person's own Meta connection:** `apps/ads/connect.py`, `AdUserToken`.
+  Someone with `push_ads` connects their own account from the push dialog
+  (classic Facebook Login with `ads_management`, `ads_read`,
+  `business_management`, or a Login for Business configuration when
+  `PLATFORM_FACEBOOK_ADS_CONFIG_ID` is set). The callback is
+  `/ads/meta/callback/`, which must be listed in the Meta app's valid OAuth
+  redirect URIs. The long-lived token (about 60 days) is stored encrypted per
+  person and organization. A plan with the political category is checked and
+  pushed with the pushing person's token and refuses without a valid one;
+  nothing else uses it. The owner is notified a week before it ends and can
+  reconnect or disconnect from the dialog. Built and unit-tested on
+  2026-10-05; the real login had not been run at the time of writing.
+- **Campaign name prefix:** a field of the plan (`2025_mietpreisinitiative_`),
+  put before a line's name to name its campaign on the platform. Not used by
+  anything yet; the push will.
+- **Phase headings:** all phases share the width of the longest name and show
+  the same figures, so their dates and amounts stand under each other. The
+  budget figures move to a second line as one block when the row is too
+  narrow.
+- **Creatives:** a third Ads tab, `/workspace/<id>/ads/creatives/`.
+  `AdCreative` belongs to the workspace and is linked to lines many-to-many
+  (`AdPlanRowCreative`), so one creative serves several lines and a duplicated
+  plan uses the same ones. A creative has one `AdCreativeVersion` per language
+  (or one for all languages), holding the text, the link and the review
+  status: a version is what the client will approve and what becomes the ad
+  in its language's ad set. A version has `AdCreativeAsset`s, media library
+  files, each shown with the aspect ratio read from the file.
+- **The creative's page** shows the languages side by side with their rows
+  lined up, as one form. Adding or removing a language and deleting the
+  creative save what was typed first; removing and deleting ask. Files are
+  uploaded (they land in the media library) or picked from it, in place. A
+  changed text or file puts a version back to draft. A creative that lines
+  use cannot be deleted; the page lists the lines.
+- **Creatives on a line:** the plan's Creative cell (the sheet's "Sujets").
+  It keeps the text the plan was written or imported with, shown in italics
+  as not linked, until creatives from the library are put on the line; then
+  it shows those. Double-click, F2 or typing opens a panel: the library's
+  creatives with thumbnail, languages and their state, a link that opens a
+  creative's page in a new tab, the ones whose names match the cell's text
+  marked, and a button to create a named one that does not exist yet. Each
+  tick is stored at once and can be undone. Pasting into the cell still
+  sets the text. The cell names in red the languages of the line a creative
+  has no version for.
+- **Creative approval (decided 2026-10-05):** approval is about creatives,
+  not lines: the budget is agreed for the plan as a whole and lines may shift
+  without re-approval. A language version goes straight from the planner to
+  the client, piece by piece, with no internal stage and no batches. The
+  planner names the client contacts who must approve when sending (all ticked
+  by default; confirmed by the user);
+  the version is approved once every one of them has approved, and one
+  request for changes sends it back. A changed text or file, or "Take back",
+  ends the round. Comments belong to the creative as a whole, for the team
+  only or also for the client. No comparison with the previous state.
+- **How it is built:** `apps/ads/review.py` (send, approve, request changes,
+  take back, reminders after 48 hours, twice at most, on the hourly ads
+  task); `AdReviewApproval` (one row per named approver), `AdReviewAction`
+  (the log), `AdComment`. The client decides in the portal at `/portal/ads/`
+  (`apps/ads/portal.py`, mounted in `apps/client_portal/urls.py`), seeing
+  only what they were asked about. Three notification event types were added
+  to `apps/notifications` (upstream files touched: its models, engine
+  defaults and a migration; the portal's urls and base template).
+- **On the plan:** a line's Creatives cell shows each creative's state for
+  the languages the line needs; the least advanced language decides. This is
+  what the push will check.
+- **Not built for creatives:** narrowing a creative to
+  some of a line's languages (the link stores it, no control sets it),
+  reordering files, previews as the platform shows them.
+- **Import, third reference plan:** a sheet whose headings all stand directly
+  over a table gets them as phases, not sections. A "Sprachen" column is
+  read. Remarks in the header block (beside the budget, or a row that is no
+  known field) are kept in the plan's new notes field, shown on the plan page
+  and editable in the settings. The budget is stored as written, also when
+  the sheet marks it "inkl. MwSt"; the remark says so.
+- **Seen in the ad account (one client, four lines; read on 2026-10-05):**
+  - A line is one campaign named `<year>_<campaign slug>_<line name>`, with a
+    **campaign lifetime budget** equal to the line's cost, objective
+    `OUTCOME_LEADS` for lead ads, and the special ad category
+    `ISSUES_ELECTIONS_POLITICS` for country CH on every one.
+  - One ad set per language ending in `_d`, `_f`, `_i`, with **no budget of its
+    own**. The language is set by `locales` (German 5, French 9 and 44,
+    Italian 10) on country CH, or on regions for a canton targeting. Only the
+    French ad set carries a `lifetime_spend_cap` (2'000 or 2'500).
+  - Ads are named `<campaign part>_<format>_<language>_<creative>`
+    (`sammelphase_leadads_d_chat`), 6 to 14 per campaign, with a page and an
+    Instagram account as identity and one asset per placement.
+- **Access for the push (read on 2026-10-05):** the stored token is a system
+  user token with `ads_management` and `pages_manage_ads`, no expiry. The
+  "Test" ad account is active, in CHF, owned by the agency's business, with a
+  spend cap, no campaigns, and **no page it may promote**; the system user
+  lists no pages either. Campaigns and ad sets can probably be created there;
+  an ad cannot until a page is assigned.
 - **Planner gaps:** undo does not cover reordering, moving a line by drag,
   adding a phase, or edits to a phase's name, dates and budget; lines can only
   be acted on one at a time (no multi-line delete or move, no fill-down, no

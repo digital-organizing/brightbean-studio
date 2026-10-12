@@ -261,3 +261,35 @@ def test_a_non_graph_error_body_still_raises_an_api_error():
     with pytest.raises(APIError) as excinfo:
         _send(MetaAdsProvider(CREDS), httpx.Response(502, text="bad gateway"))
     assert excinfo.value.status_code == 502
+
+
+def test_metas_own_explanation_is_part_of_the_error():
+    body = {
+        "error": {
+            "message": "Invalid parameter",
+            "code": 100,
+            "error_user_title": "Special Ad Category Errors",
+            "error_user_msg": "You haven't been authorized to run ads about social issues, elections or politics.",
+        }
+    }
+    with pytest.raises(APIError) as excinfo:
+        _send(MetaAdsProvider(CREDS), httpx.Response(400, json=body))
+    assert "Special Ad Category Errors" in str(excinfo.value) and "haven't been authorized" in str(excinfo.value)
+
+
+def test_creating_sends_the_payload_and_validate_only_adds_the_option(monkeypatch):
+    sent = []
+
+    def fake_request(self, method, url, **kwargs):
+        sent.append((method, url, kwargs["json"]))
+        return httpx.Response(
+            200, json={"id": "c-1"} if "execution_options" not in kwargs["json"] else {"success": True}
+        )
+
+    monkeypatch.setattr(MetaAdsProvider, "_request", fake_request)
+    provider = MetaAdsProvider(CREDS)
+
+    assert provider.create_campaign("tok", "111", {"name": "x", "status": "PAUSED"}) == "c-1"
+    assert provider.create_adset("tok", "111", {"name": "y"}, validate_only=True) == ""
+    assert sent[0][1].endswith("/act_111/campaigns") and "execution_options" not in sent[0][2]
+    assert sent[1][1].endswith("/act_111/adsets") and sent[1][2]["execution_options"] == ["validate_only"]
