@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
@@ -58,7 +59,7 @@ def account_settings(request):
             _handle_photo_update(request, user)
         elif action == "update_name":
             _handle_name_update(request, user)
-        elif action == "update_password":
+        elif action == "update_password" and not settings.GOOGLE_LOGIN_ONLY:
             _handle_password_update(request, user)
         elif action == "delete_account":
             return _handle_account_deletion(request, user)

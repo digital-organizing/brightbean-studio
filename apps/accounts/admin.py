@@ -1,8 +1,8 @@
 from allauth.account.admin import EmailAddressAdmin as BaseEmailAddressAdmin
 from allauth.account.models import EmailAddress
-from allauth.mfa.models import Authenticator
 from allauth.socialaccount.admin import SocialAccountAdmin as BaseSocialAccountAdmin
 from allauth.socialaccount.models import SocialAccount
+from django.apps import apps
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
@@ -52,7 +52,7 @@ class SessionAdmin(admin.ModelAdmin):
     list_filter = ("created_at",)
 
 
-admin.site.unregister([EmailAddress, SocialAccount, Authenticator])
+admin.site.unregister([EmailAddress, SocialAccount])
 
 
 @admin.register(EmailAddress)
@@ -65,16 +65,21 @@ class SocialAccountAdmin(SuperuserChangesMixin, BaseSocialAccountAdmin):
     pass
 
 
-@admin.register(Authenticator)
-class AuthenticatorAdmin(SuperuserChangesMixin, admin.ModelAdmin):
-    """For someone who lost their phone: a superuser deletes the authenticator here.
+if apps.is_installed("allauth.mfa"):  # not with GOOGLE_LOGIN_ONLY
+    from allauth.mfa.models import Authenticator
 
-    After that the password alone logs in again. The secret is never shown.
-    """
+    admin.site.unregister(Authenticator)
 
-    list_display = ("user", "type", "created_at", "last_used_at")
-    search_fields = ("user__email", "user__name")
-    fields = readonly_fields = ("user", "type", "created_at", "last_used_at")
+    @admin.register(Authenticator)
+    class AuthenticatorAdmin(SuperuserChangesMixin, admin.ModelAdmin):
+        """For someone who lost their phone: a superuser deletes the authenticator here.
 
-    def has_add_permission(self, request):
-        return False
+        After that the password alone logs in again. The secret is never shown.
+        """
+
+        list_display = ("user", "type", "created_at", "last_used_at")
+        search_fields = ("user__email", "user__name")
+        fields = readonly_fields = ("user", "type", "created_at", "last_used_at")
+
+        def has_add_permission(self, request):
+            return False

@@ -76,6 +76,7 @@
         <p class="text-sm" style="color: var(--text-secondary);">{{ user.email }}</p>
     </div>
 
+    {% if not GOOGLE_LOGIN_ONLY %}
     <!-- Password section -->
     <form method="POST" class="mb-10">
         {% csrf_token %}
@@ -114,6 +115,7 @@
         <p class="block text-sm font-semibold mb-2" style="color: var(--text-primary);">Two-factor authentication</p>
         <a href="{% url 'mfa_index' %}" class="text-sm font-medium hover:underline" style="color: var(--primary);">Log in with a code from your phone as well</a>
     </div>
+    {% endif %}
 
     <!-- Role section -->
     {% if org_membership %}

@@ -3,8 +3,10 @@ import logging
 from allauth.account.adapter import DefaultAccountAdapter
 from allauth.core import context as allauth_context
 from allauth.core import ratelimit
+from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
 from allauth.utils import build_absolute_uri
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.sites.shortcuts import get_current_site
 from django.shortcuts import redirect
@@ -126,6 +128,9 @@ class SocialAccountAdapter(DefaultSocialAccountAdapter):
     def pre_social_login(self, request, sociallogin):
         """Sync OAuthConnection for returning users and auto-connected accounts."""
         super().pre_social_login(request, sociallogin)
+        if settings.GOOGLE_LOGIN_ONLY and not any(ea.verified for ea in sociallogin.email_addresses):
+            messages.error(request, "Google has not verified the email address of this account.")
+            raise ImmediateHttpResponse(redirect("account_login"))
         if sociallogin.is_existing:
             self._sync_oauth_connection(sociallogin.user, sociallogin)
 

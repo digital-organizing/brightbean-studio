@@ -62,7 +62,7 @@
                         </form>
                     {% endfor %}
                 </div>
-                <div class="divider-text my-6">or</div>
+                {% if not SOCIALACCOUNT_ONLY %}<div class="divider-text my-6">or</div>{% endif %}
             {% endif %}
         {% endif %}
 
@@ -120,9 +120,11 @@
     </div>
 
     <!-- Footer link -->
+    {% if not SOCIALACCOUNT_ONLY %}
     <p class="text-center text-sm mt-6" style="color: var(--text-secondary);">
         Don't have an account?
         <a href="{{ signup_url }}" class="font-semibold hover:underline" style="color: var(--primary);">Sign up</a>
     </p>
+    {% endif %}
 </div>
 {% endblock %}

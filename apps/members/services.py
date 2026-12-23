@@ -187,6 +187,8 @@ def _recent_send_count(org, email) -> int:
 
 
 def _has_verified_owner(org) -> bool:
+    if settings.GOOGLE_LOGIN_ONLY:
+        return True  # nobody gets in with an address Google has not verified
     return EmailAddress.objects.filter(
         verified=True,
         user__org_memberships__organization=org,

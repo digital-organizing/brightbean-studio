@@ -7,24 +7,27 @@ login after a signup or an email confirmation. ``/admin/login/`` leads there too
 portal, whose links log people in without going through allauth.
 """
 
-from urllib.parse import urlencode
-
 from allauth.account.internal.flows.login import get_authentication_records, record_authentication
 from allauth.mfa.adapter import DefaultMFAAdapter
 from allauth.mfa.models import Authenticator
 from allauth.mfa.signals import authenticator_added
 from django.conf import settings
-from django.contrib.auth import logout
 from django.dispatch import receiver
-from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import redirect
-from django.urls import reverse
 
 from apps.common.encryption import decrypt_value, encrypt_value
 
-# Uploads and the health check are public. The API only knows bearer tokens, a
-# session means nothing to it.
-UNAFFECTED_PATH_PREFIXES = ("/static/", "/media/", "/health/", "/api/")
+from .sessions import (
+    LOGOUT_VIEWS,
+    UNAFFECTED_PATH_PREFIXES,
+    came_by_portal_link,
+    is_page_visit,
+    log_in_again,
+    only_the_portal,
+)
+
+ERROR = "Two-factor authentication required."
 
 # What a person who has to set up an authenticator can still open.
 SETUP_VIEWS = {
@@ -33,8 +36,6 @@ SETUP_VIEWS = {
     "account_reauthenticate",
     "account_request_reauthentication_code",
     "account_confirm_reauthentication_code",
-    "account_logout",
-    "accounts:logout",
     "accounts:accept_terms",
 }
 
@@ -56,20 +57,6 @@ class MfaAdapter(DefaultMFAAdapter):
 def activation_counts_as_code(request, user, authenticator, **kwargs):
     """Setting it up took a valid code, so this session need not ask for another."""
     record_authentication(request, user, "mfa", id=authenticator.pk, type=authenticator.type)
-
-
-def _came_by_portal_link(request: HttpRequest) -> bool:
-    """A client portal link opened this session, and nobody logged in to it since."""
-    return bool(request.session.get("is_portal_session")) and not get_authentication_records(request, request.user)
-
-
-def _is_page_visit(request: HttpRequest) -> bool:
-    return "text/html" in request.headers.get("Accept", "text/html") and "HX-Request" not in request.headers
-
-
-def mfa_required(request: HttpRequest) -> dict[str, bool]:
-    """Template context: whether the setup page is a duty."""
-    return {"MFA_REQUIRED": settings.MFA_REQUIRED}
 
 
 class RequireMfaMiddleware:
@@ -96,26 +83,16 @@ class RequireMfaMiddleware:
             return None
 
         view_name = request.resolver_match.view_name
-        if view_name in ("account_logout", "accounts:logout"):
+        if view_name in LOGOUT_VIEWS:
             return None
-
-        if _came_by_portal_link(request):
-            # The link is for the portal, which works as it always did. The rest
-            # of the app takes a real login.
-            if request.resolver_match.app_name == "client_portal":
-                return None
-            if _is_page_visit(request):
-                return redirect("client_portal:dashboard")
-        elif authenticators:
+        if came_by_portal_link(request):
+            return only_the_portal(request, ERROR)
+        if authenticators:
             # Logged in before the authenticator was set up, or in another way
             # that did not ask for it.
-            if _is_page_visit(request):
-                next_url = request.get_full_path() if request.method == "GET" else "/"
-                logout(request)
-                return redirect(f"{reverse('account_login')}?{urlencode({'next': next_url})}")
-        elif view_name in SETUP_VIEWS:
+            return log_in_again(request, ERROR)
+        if view_name in SETUP_VIEWS:
             return None
-        elif _is_page_visit(request):
+        if is_page_visit(request):
             return redirect("mfa_activate_totp")
-
-        return JsonResponse({"error": "Two-factor authentication required."}, status=403)
+        return JsonResponse({"error": ERROR}, status=403)

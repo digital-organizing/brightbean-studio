@@ -24,6 +24,12 @@ DEBUG = env("DEBUG")
 ALLOWED_HOSTS = env("ALLOWED_HOSTS")
 APP_URL = env("APP_URL")
 
+# People log in with Google and in no other way: no passwords, no signup form,
+# no password reset (apps/accounts/google_only.py). SIGNUP_ALLOWED_EMAIL_DOMAINS
+# still says who may create an account. API keys, OAuth tokens and client
+# portal links work the same either way.
+GOOGLE_LOGIN_ONLY = env.bool("GOOGLE_LOGIN_ONLY", default=False)
+
 # Application definition
 
 DJANGO_APPS = [
@@ -40,7 +46,8 @@ DJANGO_APPS = [
 THIRD_PARTY_APPS = [
     "allauth",
     "allauth.account",
-    "allauth.mfa",
+    # allauth does not combine the two; the second factor is Google's then.
+    *([] if GOOGLE_LOGIN_ONLY else ["allauth.mfa"]),
     "allauth.socialaccount",
     "allauth.socialaccount.providers.google",
     "django_htmx",
@@ -87,6 +94,7 @@ INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "apps.common.media_host.MediaHostMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -94,9 +102,8 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "allauth.account.middleware.AccountMiddleware",
     "apps.accounts.middleware.AuthRateLimitMiddleware",
-    "apps.common.media_host.MediaHostMiddleware",
     "apps.accounts.middleware.TosAcceptanceMiddleware",
-    "apps.accounts.mfa.RequireMfaMiddleware",
+    "apps.accounts.google_only.GoogleOnlyMiddleware" if GOOGLE_LOGIN_ONLY else "apps.accounts.mfa.RequireMfaMiddleware",
     "django_htmx.middleware.HtmxMiddleware",
     "apps.members.middleware.RBACMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
@@ -123,7 +130,7 @@ TEMPLATES = [
                 "apps.onboarding.context_processors.onboarding_checklist",
                 "apps.intelligence.context_processors.intelligence_flag",
                 "apps.ads.context_processors.ads_flag",
-                "apps.accounts.mfa.mfa_required",
+                "apps.accounts.context_processors.login_rules",
             ],
         },
     },
@@ -218,6 +225,7 @@ STORAGES = {
 
 # Media files
 STORAGE_BACKEND = env("STORAGE_BACKEND")
+MEDIA_HOST = ""
 if STORAGE_BACKEND.lower() == "s3":
     # Object storage hands out its own presigned URLs; this process never
     # serves MEDIA_ROOT, so the env var is deliberately ignored here.
@@ -225,7 +233,6 @@ if STORAGE_BACKEND.lower() == "s3":
     STORAGES["default"] = {
         "BACKEND": "storages.backends.s3boto3.S3Boto3Storage",
     }
-MEDIA_HOST = ""
     AWS_S3_ENDPOINT_URL = env("S3_ENDPOINT_URL", default="")
     AWS_ACCESS_KEY_ID = env("S3_ACCESS_KEY_ID", default="")
     AWS_SECRET_ACCESS_KEY = env("S3_SECRET_ACCESS_KEY", default="")
@@ -256,13 +263,6 @@ else:
     MEDIA_ROOT = env("MEDIA_ROOT", default=str(BASE_DIR / "media"))
     MEDIA_URL = "/media/"
     SERVE_MEDIA = env.bool("SERVE_MEDIA", default=True)
-
-DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
-
-# Sites framework
-SITE_ID = 1
-
-# django-allauth
     # A host name of its own for uploads, for example "studio-media.example.org",
     # answered by this same process (apps/common/media_host.py).
     MEDIA_HOST = env("MEDIA_HOST", default="").strip().lower()
@@ -272,6 +272,13 @@ SITE_ID = 1
             raise ImproperlyConfigured("MEDIA_HOST must be a host name without scheme or path, other than APP_URL's.")
         MEDIA_URL = f"{_app.scheme}://{MEDIA_HOST}{f':{_app.port}' if _app.port else ''}/media/"
         ALLOWED_HOSTS = [*ALLOWED_HOSTS, MEDIA_HOST]
+
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# Sites framework
+SITE_ID = 1
+
+# django-allauth
 ACCOUNT_LOGIN_METHODS = {"email"}
 ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*"]
 # Whether an address has to be confirmed by mail before its first login:
@@ -309,6 +316,10 @@ if CUSTOM_SIGNUP_URL and (
 # than the setup page without it. API keys, OAuth tokens and client portal
 # links work the same either way.
 MFA_REQUIRED = env.bool("MFA_REQUIRED", default=False)
+if MFA_REQUIRED and GOOGLE_LOGIN_ONLY:
+    raise ImproperlyConfigured(
+        "MFA_REQUIRED has no effect with GOOGLE_LOGIN_ONLY: require 2-Step Verification in Google."
+    )
 MFA_ADAPTER = "apps.accounts.mfa.MfaAdapter"
 MFA_SUPPORTED_TYPES = ["totp"]
 MFA_TOTP_ISSUER = "BrightBean Studio"
@@ -324,6 +335,13 @@ AUTHENTICATION_BACKENDS = [
 # Google OAuth for user login/signup (separate from PLATFORM_GOOGLE_* used for publishing)
 GOOGLE_AUTH_CLIENT_ID = env("GOOGLE_AUTH_CLIENT_ID", default="")
 GOOGLE_AUTH_CLIENT_SECRET = env("GOOGLE_AUTH_CLIENT_SECRET", default="")
+SOCIALACCOUNT_ONLY = GOOGLE_LOGIN_ONLY
+if GOOGLE_LOGIN_ONLY:
+    # At boot, so that the version before this one keeps running instead of
+    # nobody being able to log in.
+    if not (GOOGLE_AUTH_CLIENT_ID and GOOGLE_AUTH_CLIENT_SECRET):
+        raise ImproperlyConfigured("GOOGLE_LOGIN_ONLY needs GOOGLE_AUTH_CLIENT_ID and GOOGLE_AUTH_CLIENT_SECRET.")
+    ACCOUNT_EMAIL_VERIFICATION = "none"  # Google did it; see SocialAccountAdapter
 
 # Unsplash stock-photo search in the composer (optional; empty disables the feature)
 UNSPLASH_ACCESS_KEY = env("UNSPLASH_ACCESS_KEY", default="")
@@ -433,6 +451,13 @@ if STORAGE_BACKEND.lower() == "s3":
         CSP_MEDIA_SRC = (*CSP_MEDIA_SRC, _storage_origin)  # type: ignore[assignment]
         CSP_IMG_SRC = (*CSP_IMG_SRC, _storage_origin)  # type: ignore[assignment]
 
+elif MEDIA_HOST:
+    _media_origin = MEDIA_URL.removesuffix("/media/")
+    CSP_IMG_SRC = (*CSP_IMG_SRC, _media_origin)  # type: ignore[assignment]
+    CSP_MEDIA_SRC = (*CSP_MEDIA_SRC, _media_origin)  # type: ignore[assignment]
+    # The image editor reads the picture itself, for its orientation.
+    CSP_CONNECT_SRC = (*CSP_CONNECT_SRC, _media_origin)  # type: ignore[assignment]
+
 # Media Library
 MEDIA_LIBRARY_MAX_IMAGE_SIZE = 20 * 1024 * 1024  # 20MB
 # The ceiling that actually bounds memory. A 20 MB file says nothing about how
@@ -451,13 +476,6 @@ MEDIA_LIBRARY_MAX_IMAGE_SIZE = 20 * 1024 * 1024  # 20MB
 MEDIA_LIBRARY_MAX_IMAGE_PIXELS = 30_000_000
 MEDIA_LIBRARY_MAX_VIDEO_SIZE = 1024 * 1024 * 1024  # 1GB
 MEDIA_LIBRARY_MAX_BULK_UPLOAD = 50
-elif MEDIA_HOST:
-    _media_origin = MEDIA_URL.removesuffix("/media/")
-    CSP_IMG_SRC = (*CSP_IMG_SRC, _media_origin)  # type: ignore[assignment]
-    CSP_MEDIA_SRC = (*CSP_MEDIA_SRC, _media_origin)  # type: ignore[assignment]
-    # The image editor reads the picture itself, for its orientation.
-    CSP_CONNECT_SRC = (*CSP_CONNECT_SRC, _media_origin)  # type: ignore[assignment]
-
 MEDIA_LIBRARY_THUMBNAIL_SIZE = (400, 400)
 MEDIA_LIBRARY_FFMPEG_TIMEOUT = 300  # 5 minutes
 MEDIA_LIBRARY_MAX_CONCURRENT_TRANSCODES = 2
