@@ -1,5 +1,18 @@
 {% load allauth %}
-{% for field in attrs.form %}
-    {% element field field=field %}
-    {% endelement %}
+{% if attrs.form.non_field_errors %}
+<div class="alert-error mb-4">{{ attrs.form.non_field_errors.0 }}</div>
+{% endif %}
+{% for field in attrs.form.hidden_fields %}{{ field }}{% endfor %}
+{% for field in attrs.form.visible_fields %}
+    {% with widget=field.field.widget %}
+    {% if widget.input_type == "password" %}
+        {% element field type="password" name=field.html_name id=field.auto_id required=field.field.required autocomplete=widget.attrs.autocomplete errors=field.errors %}
+            {% slot label %}{{ field.label }}{% endslot %}
+        {% endelement %}
+    {% else %}
+        {% element field type=widget.input_type name=field.html_name id=field.auto_id value=field.value required=field.field.required autocomplete=widget.attrs.autocomplete errors=field.errors %}
+            {% slot label %}{{ field.label }}{% endslot %}
+        {% endelement %}
+    {% endif %}
+    {% endwith %}
 {% endfor %}

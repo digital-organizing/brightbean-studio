@@ -142,7 +142,21 @@ class TestLogins:
         assert not _logged_in(client)
 
 
+def _input(client, url, name):
+    """The input as the page has it; a post from the test client does not need one."""
+    page = client.get(url).content.decode()
+    return next((tag for tag in re.findall(r"<input[^>]*>", page) if f'name="{name}"' in tag), "")
+
+
 class TestSetup:
+    def test_the_forms_can_be_filled_in(self, client, person):
+        _password_login(client, person)
+        assert 'type="password"' in _input(client, reverse("account_reauthenticate"), "password")
+        _give_authenticator(person)
+        client.logout()
+        _password_login(client, person)
+        assert _input(client, reverse("mfa_authenticate"), "code")
+
     @pytest.mark.django_db(transaction=True)
     def test_set_up_and_turn_off(self, client, person):
         other_session = Client()
