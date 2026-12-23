@@ -48,6 +48,7 @@ STORAGES["default"] = {  # noqa: F405
 }
 MEDIA_ROOT = BASE_DIR / "test_media"  # noqa: F405
 MEDIA_URL = "/media/"
+MEDIA_HOST = ""
 SERVE_MEDIA = True
 
 # Pinned for the same reason as STORAGE_BACKEND: base.py reads it from .env, so

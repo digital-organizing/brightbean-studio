@@ -1,7 +1,9 @@
+import re
 from pathlib import Path
 from urllib.parse import urlparse
 
 import environ
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -92,6 +94,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "allauth.account.middleware.AccountMiddleware",
     "apps.accounts.middleware.AuthRateLimitMiddleware",
+    "apps.common.media_host.MediaHostMiddleware",
     "apps.accounts.middleware.TosAcceptanceMiddleware",
     "apps.accounts.mfa.RequireMfaMiddleware",
     "django_htmx.middleware.HtmxMiddleware",
@@ -222,6 +225,7 @@ if STORAGE_BACKEND.lower() == "s3":
     STORAGES["default"] = {
         "BACKEND": "storages.backends.s3boto3.S3Boto3Storage",
     }
+MEDIA_HOST = ""
     AWS_S3_ENDPOINT_URL = env("S3_ENDPOINT_URL", default="")
     AWS_ACCESS_KEY_ID = env("S3_ACCESS_KEY_ID", default="")
     AWS_SECRET_ACCESS_KEY = env("S3_SECRET_ACCESS_KEY", default="")
@@ -259,6 +263,15 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 SITE_ID = 1
 
 # django-allauth
+    # A host name of its own for uploads, for example "studio-media.example.org",
+    # answered by this same process (apps/common/media_host.py).
+    MEDIA_HOST = env("MEDIA_HOST", default="").strip().lower()
+    if MEDIA_HOST:
+        _app = urlparse(APP_URL)
+        if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)*", MEDIA_HOST) or _app.hostname == MEDIA_HOST:
+            raise ImproperlyConfigured("MEDIA_HOST must be a host name without scheme or path, other than APP_URL's.")
+        MEDIA_URL = f"{_app.scheme}://{MEDIA_HOST}{f':{_app.port}' if _app.port else ''}/media/"
+        ALLOWED_HOSTS = [*ALLOWED_HOSTS, MEDIA_HOST]
 ACCOUNT_LOGIN_METHODS = {"email"}
 ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*"]
 # Whether an address has to be confirmed by mail before its first login:
@@ -286,8 +299,6 @@ CUSTOM_SIGNUP_URL = env("CUSTOM_SIGNUP_URL", default="").strip()
 if CUSTOM_SIGNUP_URL and (
     not CUSTOM_SIGNUP_URL.startswith(("https://", "http://", "/")) or any(c.isspace() for c in CUSTOM_SIGNUP_URL)
 ):
-    from django.core.exceptions import ImproperlyConfigured
-
     raise ImproperlyConfigured(
         "CUSTOM_SIGNUP_URL must be an http(s):// URL or a path starting with /, "
         "without spaces (put .env comments on their own line)."
@@ -440,6 +451,13 @@ MEDIA_LIBRARY_MAX_IMAGE_SIZE = 20 * 1024 * 1024  # 20MB
 MEDIA_LIBRARY_MAX_IMAGE_PIXELS = 30_000_000
 MEDIA_LIBRARY_MAX_VIDEO_SIZE = 1024 * 1024 * 1024  # 1GB
 MEDIA_LIBRARY_MAX_BULK_UPLOAD = 50
+elif MEDIA_HOST:
+    _media_origin = MEDIA_URL.removesuffix("/media/")
+    CSP_IMG_SRC = (*CSP_IMG_SRC, _media_origin)  # type: ignore[assignment]
+    CSP_MEDIA_SRC = (*CSP_MEDIA_SRC, _media_origin)  # type: ignore[assignment]
+    # The image editor reads the picture itself, for its orientation.
+    CSP_CONNECT_SRC = (*CSP_CONNECT_SRC, _media_origin)  # type: ignore[assignment]
+
 MEDIA_LIBRARY_THUMBNAIL_SIZE = (400, 400)
 MEDIA_LIBRARY_FFMPEG_TIMEOUT = 300  # 5 minutes
 MEDIA_LIBRARY_MAX_CONCURRENT_TRANSCODES = 2
