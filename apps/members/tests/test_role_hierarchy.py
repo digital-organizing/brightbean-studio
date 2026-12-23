@@ -338,3 +338,24 @@ class ClientPortalManagerInviteTests(TestCase):
         from apps.members.models import Invitation
 
         self.assertTrue(Invitation.objects.filter(email="newclient@example.com").exists())
+
+
+class RemoveMemberHierarchyTests(TestCase):
+    """POST /members/<id>/remove/ goes by rank like the other member actions."""
+
+    def test_removing_goes_by_rank(self):
+        org = Organization.objects.create(name="Test Org")
+        roles = ("owner", "owner", "admin", "member")
+        owner, other_owner, admin, member = (
+            OrgMembership.objects.create(user=_make_user(f"p{i}@example.com"), organization=org, org_role=role)
+            for i, role in enumerate(roles)
+        )
+
+        def remove(actor, target):
+            self.client.force_login(actor.user)
+            self.client.post(reverse("members:remove", args=[target.pk]))
+            return not OrgMembership.objects.filter(pk=target.pk).exists()
+
+        self.assertFalse(remove(admin, owner))
+        self.assertTrue(remove(admin, member))
+        self.assertTrue(remove(owner, other_owner))

@@ -3,6 +3,7 @@
 import logging
 from datetime import timedelta
 
+from allauth.account.models import EmailAddress
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 from django.db.models import F, Q
@@ -185,6 +186,14 @@ def _recent_send_count(org, email) -> int:
     )
 
 
+def _has_verified_owner(org) -> bool:
+    return EmailAddress.objects.filter(
+        verified=True,
+        user__org_memberships__organization=org,
+        user__org_memberships__org_role=OrgMembership.OrgRole.OWNER,
+    ).exists()
+
+
 def _check_org_invite_budget(org) -> None:
     """Stop one organization inviting the world in a day.
 
@@ -197,6 +206,8 @@ def _check_org_invite_budget(org) -> None:
     from apps.common.mail import reserve_budget
 
     limit = getattr(settings, "INVITE_MAX_PER_ORG_PER_DAY", 25)
+    if not _has_verified_owner(org):
+        limit = settings.INVITE_MAX_PER_UNVERIFIED_ORG_PER_DAY
     day_start = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
     if not reserve_budget("invite_org_day", str(org.id), day_start, limit, fail_open=False):
         logger.warning("Organization %s hit the daily invitation cap of %d", org.id, limit)
@@ -212,10 +223,7 @@ def accept_invitation(invitation, user, *, require_email_match=True):
         invitation: The Invitation to accept.
         user: The User accepting.
         require_email_match: When True (default), reject if the user's email
-            differs from the invitation's. The signup signal path passes
-            False because the session-bound token is itself proof of email
-            delivery (and social logins return whatever email the provider
-            owns, which often differs from the invited address).
+            differs from the invitation's.
 
     Raises:
         ValueError: If the invitation is expired, already accepted, or the
@@ -339,6 +347,9 @@ def remove_member(org, membership, removed_by):
     """
     if membership.user_id == removed_by.id:
         raise ValueError("You cannot remove yourself from the organization.")
+
+    if _inviter_org_level(removed_by, org) < ORG_ROLE_LEVEL.get(membership.org_role, 0):
+        raise ValueError("You cannot remove a member whose role is higher than your own.")
 
     if membership.org_role == OrgMembership.OrgRole.OWNER:
         owner_count = OrgMembership.objects.filter(organization=org, org_role=OrgMembership.OrgRole.OWNER).count()

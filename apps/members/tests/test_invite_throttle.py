@@ -11,6 +11,7 @@ import datetime
 from unittest.mock import patch
 
 import pytest
+from allauth.account.models import EmailAddress
 from django.core import mail
 from django.test import override_settings
 from django.utils import timezone
@@ -31,6 +32,7 @@ def owner(db, org):
     user = User.objects.create_user(
         email="owner@example.com", password="x", name="Owner", tos_accepted_at=timezone.now()
     )
+    EmailAddress.objects.create(user=user, email=user.email, primary=True, verified=True)
     OrgMembership.objects.create(user=user, organization=org, org_role=OrgMembership.OrgRole.OWNER)
     return user
 
@@ -262,3 +264,14 @@ def test_a_creation_whose_email_is_dropped_does_not_claim_it_was_sent(org, owner
     assert invitation.last_sent_at is None, "last_sent_at is the signal that it went out"
     # The invitation itself is real and resendable — that part is deliberate.
     assert Invitation.objects.filter(pk=invitation.pk).exists()
+
+
+@pytest.mark.django_db
+@override_settings(INVITE_MAX_PER_UNVERIFIED_ORG_PER_DAY=1)
+def test_an_organization_without_a_confirmed_owner_gets_fewer_invitations(org, owner):
+    EmailAddress.objects.filter(user=owner).update(verified=False)
+    invite(org, owner, email="person0@example.com")
+
+    with pytest.raises(ValueError, match="1 invitation emails for today"):
+        invite(org, owner, email="person1@example.com")
+    assert len(mail.outbox) == 1

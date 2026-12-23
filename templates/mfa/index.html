@@ -1,0 +1,23 @@
+{% extends "layouts/settings.html" %}
+{% block title %}Two-factor authentication - Settings - Brightbean{% endblock %}
+{% block content %}
+<div class="max-w-2xl">
+    <h2 class="text-xl font-semibold mb-2" style="color: var(--text-primary);">Two-factor authentication</h2>
+    <p class="text-sm mb-8" style="color: var(--text-secondary);">
+        With it on, logging in takes your password or Google account and a code from an authenticator app on your phone.
+    </p>
+    {% if authenticators.totp %}
+    <p class="text-sm font-semibold mb-1" style="color: var(--text-primary);">It is on.</p>
+    <p class="text-sm mb-6" style="color: var(--text-secondary);">
+        If you lose your phone, ask an administrator of this Studio to remove the authenticator from your account.
+    </p>
+    {% if not MFA_REQUIRED %}
+    <a href="{% url 'mfa_deactivate_totp' %}" class="btn-danger-soft inline-block px-5 py-2 text-sm font-medium rounded-full"
+       style="background: var(--error-soft, #FEE2E2); color: var(--error-500, #EF4444);">Turn off</a>
+    {% endif %}
+    {% else %}
+    <a href="{% url 'mfa_activate_totp' %}" class="btn-neutral inline-block px-5 py-2 text-sm font-medium rounded-full"
+       style="background: var(--neutral-100); color: var(--text-primary);">Set up an authenticator app</a>
+    {% endif %}
+</div>
+{% endblock %}

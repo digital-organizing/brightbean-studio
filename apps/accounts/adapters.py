@@ -1,10 +1,19 @@
+import logging
+
 from allauth.account.adapter import DefaultAccountAdapter
+from allauth.core import context as allauth_context
+from allauth.core import ratelimit
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
 from allauth.utils import build_absolute_uri
+from django.contrib import messages
+from django.contrib.sites.shortcuts import get_current_site
+from django.shortcuts import redirect
 
 from apps.accounts.models import OAuthConnection
-from apps.accounts.signup_links import custom_signup_url, signup_allowed_for
-from apps.common.mail import transactional
+from apps.accounts.signup_links import custom_signup_url, pending_invite_email, signup_allowed_for
+from apps.common.mail import send_or_raise, transactional
+
+logger = logging.getLogger(__name__)
 
 
 class AccountAdapter(DefaultAccountAdapter):
@@ -22,6 +31,60 @@ class AccountAdapter(DefaultAccountAdapter):
     points any ``signup_url`` in the context (the unknown-account email sent on
     a password reset for an address with no account) at ``CUSTOM_SIGNUP_URL``.
     """
+
+    def is_email_verified(self, request, email):
+        """An invitation link went to that address by mail, so opening it confirms the address."""
+        invited = pending_invite_email(request)
+        if invited and invited.strip().lower() == (email or "").strip().lower():
+            return True
+        return super().is_email_verified(request, email)
+
+    def send_confirmation_mail(self, request, emailconfirmation, signup):
+        """Send the mail, or say that it could not be sent instead of failing or claiming it was.
+
+        The account stays, unconfirmed. Logging in to it sends a new mail, so
+        the pause between two mails is lifted as well.
+        """
+        address = emailconfirmation.email_address
+        try:
+            super().send_confirmation_mail(request, emailconfirmation, signup)
+        except Exception:
+            logger.exception("Confirmation mail for user %s was not sent", address.user_id)
+            request.confirmation_mail_failed = True
+            ratelimit.clear(request, action="confirm_email", key=address.email.lower())
+
+    def send_account_already_exists_mail(self, email):
+        """What a signup with a known address gets. It must not look different when mail is down."""
+        try:
+            super().send_account_already_exists_mail(email)
+        except Exception:
+            logger.exception("Mail about an existing account was not sent")
+            allauth_context.request.confirmation_mail_failed = True
+
+    def send_mail(self, template_prefix, email, context):
+        if not template_prefix.startswith(("account/email/email_confirmation", "account/email/account_already_exists")):
+            return super().send_mail(template_prefix, email, context)
+        # allauth ignores that the backend may decline a mail without an error.
+        request = allauth_context.request
+        defaults = {"request": request, "email": email, "current_site": get_current_site(request)}
+        send_or_raise(self.render_mail(template_prefix, email, {**defaults, **context}))
+
+    def add_message(self, request, level, message_template=None, *args, **kwargs):
+        if message_template == "account/messages/email_confirmation_sent.txt" and getattr(
+            request, "confirmation_mail_failed", False
+        ):
+            return
+        super().add_message(request, level, message_template, *args, **kwargs)
+
+    def respond_email_verification_sent(self, request, user):
+        if getattr(request, "confirmation_mail_failed", False):
+            messages.error(
+                request,
+                "We could not send the email to confirm your address right now. "
+                "Please try to log in again in a few minutes, then we send it again.",
+            )
+            return redirect("account_login")
+        return super().respond_email_verification_sent(request, user)
 
     def render_mail(self, template_prefix, email, context, headers=None):
         if "signup_url" in context:

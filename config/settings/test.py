@@ -24,6 +24,10 @@ EMAIL_DAILY_SEND_LIMIT = -1
 EMAIL_RECIPIENT_HOURLY_LIMIT = -1
 EMAIL_RECIPIENT_DAILY_LIMIT = -1
 
+# Pinned like CUSTOM_SIGNUP_URL below, so a developer's .env can't flip the login tests.
+ACCOUNT_EMAIL_VERIFICATION = "none"
+MFA_REQUIRED = False
+
 # The ads URLs are only mounted when the flag is set.
 ADS_ENABLED = True
 

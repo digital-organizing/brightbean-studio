@@ -109,6 +109,12 @@
         </div>
     </form>
 
+    <!-- Two-factor authentication -->
+    <div class="mb-10">
+        <p class="block text-sm font-semibold mb-2" style="color: var(--text-primary);">Two-factor authentication</p>
+        <a href="{% url 'mfa_index' %}" class="text-sm font-medium hover:underline" style="color: var(--primary);">Log in with a code from your phone as well</a>
+    </div>
+
     <!-- Role section -->
     {% if org_membership %}
     <div class="mb-10">

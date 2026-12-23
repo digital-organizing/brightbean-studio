@@ -1,4 +1,5 @@
 from allauth.account.signals import user_signed_up
+from django.contrib import messages
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.utils import timezone
@@ -95,10 +96,8 @@ def create_organization_on_signup(sender, request, user, **kwargs):
                 invited_org_id = invitation.organization_id
 
                 # Accept the invitation (creates OrgMembership + WorkspaceMemberships).
-                # Skip the email-match check: the session token is proof of
-                # delivery, and social logins return a provider-controlled email
-                # that often differs from the invited address.
-                accept_invitation(invitation, user, require_email_match=False)
+                # Only for the address it was sent to, however they signed up.
+                accept_invitation(invitation, user)
 
                 # Clean up the default org that post_save created, if it's
                 # different from the invited org.
@@ -117,8 +116,9 @@ def create_organization_on_signup(sender, request, user, **kwargs):
                 return  # Done - user is now in the invited org only
         except Invitation.DoesNotExist:
             pass  # Fall through to default provisioning
-        except ValueError:
-            pass  # Invite acceptance failed (e.g. email mismatch) - keep default org
+        except ValueError as exc:
+            # Invite acceptance failed (e.g. email mismatch) - keep default org
+            messages.warning(request, f"{exc} Log in with the invited address to join.")
 
     # No invite or invite failed - ensure default provisioning happened.
     # post_save already handled this, so this is a no-op (idempotent guard).

@@ -38,6 +38,7 @@ DJANGO_APPS = [
 THIRD_PARTY_APPS = [
     "allauth",
     "allauth.account",
+    "allauth.mfa",
     "allauth.socialaccount",
     "allauth.socialaccount.providers.google",
     "django_htmx",
@@ -92,6 +93,7 @@ MIDDLEWARE = [
     "allauth.account.middleware.AccountMiddleware",
     "apps.accounts.middleware.AuthRateLimitMiddleware",
     "apps.accounts.middleware.TosAcceptanceMiddleware",
+    "apps.accounts.mfa.RequireMfaMiddleware",
     "django_htmx.middleware.HtmxMiddleware",
     "apps.members.middleware.RBACMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
@@ -118,6 +120,7 @@ TEMPLATES = [
                 "apps.onboarding.context_processors.onboarding_checklist",
                 "apps.intelligence.context_processors.intelligence_flag",
                 "apps.ads.context_processors.ads_flag",
+                "apps.accounts.mfa.mfa_required",
             ],
         },
     },
@@ -258,7 +261,10 @@ SITE_ID = 1
 # django-allauth
 ACCOUNT_LOGIN_METHODS = {"email"}
 ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*"]
-ACCOUNT_EMAIL_VERIFICATION = "none"
+# Whether an address has to be confirmed by mail before its first login:
+# "mandatory", "optional" or "none". config/settings/production.py defaults to
+# "mandatory", which needs working outgoing mail (EMAIL_*).
+ACCOUNT_EMAIL_VERIFICATION = env("ACCOUNT_EMAIL_VERIFICATION", default="none").strip().lower()
 ACCOUNT_EMAIL_SUBJECT_PREFIX = ""
 ACCOUNT_USER_MODEL_USERNAME_FIELD = None
 LOGIN_REDIRECT_URL = "/"
@@ -287,6 +293,18 @@ if CUSTOM_SIGNUP_URL and (
         "without spaces (put .env comments on their own line)."
     )
 
+# Two-factor authentication with an authenticator app (apps/accounts/mfa.py).
+# Everyone can set it up for themselves; with MFA_REQUIRED nobody gets further
+# than the setup page without it. API keys, OAuth tokens and client portal
+# links work the same either way.
+MFA_REQUIRED = env.bool("MFA_REQUIRED", default=False)
+MFA_ADAPTER = "apps.accounts.mfa.MfaAdapter"
+MFA_SUPPORTED_TYPES = ["totp"]
+MFA_TOTP_ISSUER = "BrightBean Studio"
+MFA_TOTP_TOLERANCE = 1  # a phone clock may be 30 seconds off
+# Whether an address is confirmed is up to ACCOUNT_EMAIL_VERIFICATION, at login.
+MFA_ALLOW_UNVERIFIED_EMAIL = True
+
 AUTHENTICATION_BACKENDS = [
     "django.contrib.auth.backends.ModelBackend",
     "allauth.account.auth_backends.AuthenticationBackend",
@@ -307,7 +325,6 @@ SOCIALACCOUNT_PROVIDERS = {
         },
         "SCOPE": ["profile", "email"],
         "AUTH_PARAMS": {"access_type": "online"},
-        "VERIFIED_EMAIL": True,
     },
 }
 
@@ -342,6 +359,7 @@ if EMAIL_BACKEND_TYPE == "smtp":
     EMAIL_HOST_USER = env("EMAIL_HOST_USER", default="")
     EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", default="")
     EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", default=True)
+    EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", default=15)
 else:
     EMAIL_INNER_BACKEND = "django.core.mail.backends.console.EmailBackend"
 
@@ -362,6 +380,8 @@ RESEND_WEBHOOK_SECRET = env("RESEND_WEBHOOK_SECRET", default="")
 INVITE_RESEND_COOLDOWN_SECONDS = env.int("INVITE_RESEND_COOLDOWN_SECONDS", default=300)
 INVITE_MAX_SENDS = env.int("INVITE_MAX_SENDS", default=3)
 INVITE_MAX_PER_ORG_PER_DAY = env.int("INVITE_MAX_PER_ORG_PER_DAY", default=25)
+# The same, while no owner of the organization has a confirmed address.
+INVITE_MAX_PER_UNVERIFIED_ORG_PER_DAY = env.int("INVITE_MAX_PER_UNVERIFIED_ORG_PER_DAY", default=3)
 
 # Tailwind
 TAILWIND_APP_NAME = "theme"
