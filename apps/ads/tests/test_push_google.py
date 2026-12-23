@@ -4,12 +4,19 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from django.utils import timezone
 
 from apps.ads import plans, push
 from apps.ads.models import AdAccount, AdCampaign, AdConnection, AdPlan, AdPlanRow, AdPushLog, SpendSnapshot
 from providers.exceptions import APIError
 
 TODAY = date(2026, 10, 5)
+
+
+@pytest.fixture(autouse=True)
+def _today(monkeypatch):
+    """Push and sync read the date themselves; the flights in here have to stay ahead of it."""
+    monkeypatch.setattr(timezone, "localdate", lambda *args, **kwargs: TODAY)
 
 
 class FakeGoogle:
@@ -287,7 +294,7 @@ def test_a_start_moved_into_the_past_moves_a_campaign_that_has_not_begun_to_toda
     fake = FakeGoogle()
     plans.apply_row_changes(line, {"languages": "DE", "budget": "1000"})
     line.save()
-    push.execute(line, user, fake)  # starts 2026-10-12, so the fake is created on the real today, before it
+    push.execute(line, user, fake)  # starts 2026-10-12, so the fake is created on TODAY, before it
     line.refresh_from_db()
     plans.apply_row_changes(line, {"start_date": "2026-10-01", "name": "google_search_renamed_d"})
     line.save()

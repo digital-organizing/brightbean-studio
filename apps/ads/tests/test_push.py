@@ -26,6 +26,12 @@ from providers.exceptions import APIError
 TODAY = date(2026, 10, 5)
 
 
+@pytest.fixture(autouse=True)
+def _today(monkeypatch):
+    """Push and sync read the date themselves; the flights in here have to stay ahead of it."""
+    monkeypatch.setattr(timezone, "localdate", lambda *args, **kwargs: TODAY)
+
+
 class FakeMeta:
     """Stands in for the Meta client: keeps what it is asked to create, and answers from it."""
 
