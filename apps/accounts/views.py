@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
@@ -58,7 +59,7 @@ def account_settings(request):
             _handle_photo_update(request, user)
         elif action == "update_name":
             _handle_name_update(request, user)
-        elif action == "update_password":
+        elif action == "update_password" and not settings.GOOGLE_LOGIN_ONLY:
             _handle_password_update(request, user)
         elif action == "delete_account":
             return _handle_account_deletion(request, user)
@@ -99,11 +100,17 @@ def _handle_photo_update(request, user):
 
     avatar = request.FILES["avatar"]
 
-    # Validate file type
-    allowed_types = ("image/jpeg", "image/png", "image/webp", "image/gif")
-    if avatar.content_type not in allowed_types:
+    # Validate file type by its bytes, not the client's Content-Type, and store
+    # it under the extension those bytes justify: a GIF/HTML polyglot named
+    # "x.html" opens fine in Pillow, and would otherwise be served back as a
+    # page on the app's origin.
+    from apps.media_library.validators import image_upload_name
+
+    safe_name = image_upload_name(avatar)
+    if safe_name is None:
         messages.error(request, "Photo must be a JPEG, PNG, WebP, or GIF image.")
         return
+    avatar.name = safe_name
 
     # Validate file size (2 MB max)
     max_size = 2 * 1024 * 1024

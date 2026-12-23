@@ -13,6 +13,10 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SECURE_REDIRECT_EXEMPT = [r"^health/$"]
 
+# Logins only with a confirmed address, unless the deployment says otherwise.
+if not GOOGLE_LOGIN_ONLY:  # noqa: F405
+    ACCOUNT_EMAIL_VERIFICATION = env("ACCOUNT_EMAIL_VERIFICATION", default="mandatory").strip().lower()  # noqa: F405
+
 # Logging
 LOGGING = {
     "version": 1,

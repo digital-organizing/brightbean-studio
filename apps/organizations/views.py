@@ -182,7 +182,7 @@ def _handle_immediate_org_deletion(request, org):
 
     org.hard_delete(requesting_user=request.user)
     logout(request)
-    return redirect(custom_signup_url(request) or "account_signup")
+    return redirect(custom_signup_url(request) or "accounts:account_signup")
 
 
 def _handle_cancel_deletion(request, org):

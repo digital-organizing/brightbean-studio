@@ -1,0 +1,29 @@
+{% extends "layouts/settings.html" %}
+{% block title %}Set up two-factor authentication - Settings - Brightbean{% endblock %}
+{% block content %}
+<div class="max-w-md">
+    <h2 class="text-xl font-semibold mb-2" style="color: var(--text-primary);">Set up two-factor authentication</h2>
+    {% if MFA_REQUIRED %}
+    <p class="text-sm mb-4" style="color: var(--text-primary);">This Studio asks everyone to use an authenticator app. Set it up to continue.</p>
+    {% endif %}
+    <ol class="text-sm mb-6 list-decimal pl-5 space-y-1" style="color: var(--text-secondary);">
+        <li>Open an authenticator app on your phone, for example Aegis, 2FAS or Google Authenticator.</li>
+        <li>Scan the QR code, or type in the key below it.</li>
+        <li>Enter the six digits that the app shows.</li>
+    </ol>
+    <img src="{{ totp_svg_data_uri }}" alt="QR code for the authenticator app" width="200" height="200" class="mb-4 rounded-lg" style="background: #fff;">
+    <p class="text-xs mb-6" style="color: var(--text-secondary);">
+        Key: <code class="break-all select-all" style="color: var(--text-primary);">{{ form.secret }}</code>
+    </p>
+    <form method="post" action="{% url 'mfa_activate_totp' %}">
+        {% csrf_token %}
+        <label for="id_code" class="block text-sm font-semibold mb-2" style="color: var(--text-primary);">Code</label>
+        <input type="text" id="id_code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required autofocus
+               class="form-input-styled {% if form.code.errors %}is-error{% endif %}">
+        {% for error in form.code.errors %}
+        <p class="mt-1 text-xs" style="color: var(--error-500);">{{ error }}</p>
+        {% endfor %}
+        <button type="submit" class="btn-brand mt-4">Turn on</button>
+    </form>
+</div>
+{% endblock %}

@@ -1,11 +1,11 @@
 # Core
-Django>=5.1,<5.2
+Django>=5.2.20,<5.3
 django-environ>=0.11,<1.0
 psycopg[binary]>=3.1,<4.0
 gunicorn>=22.0,<23.0
 
 # Auth
-django-allauth[socialaccount]>=65.0,<66.0
+django-allauth[mfa,socialaccount]>=65.0,<66.0
 bcrypt>=4.2,<5.0
 
 # Background tasks
@@ -17,12 +17,12 @@ django-htmx>=1.19,<2.0
 
 # Storage
 django-storages[s3]>=1.14,<2.0
-Pillow>=10.4,<11.0
+Pillow>=13.0,<14.0
 
 # Security
 django-csp>=3.8,<4.0
 django-ratelimit>=4.1,<5.0
-cryptography>=43.0,<44.0
+cryptography>=51.0,<52.0
 
 # Static files
 whitenoise>=6.7,<7.0

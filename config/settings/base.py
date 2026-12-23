@@ -1,7 +1,9 @@
+import re
 from pathlib import Path
 from urllib.parse import urlparse
 
 import environ
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -22,6 +24,12 @@ DEBUG = env("DEBUG")
 ALLOWED_HOSTS = env("ALLOWED_HOSTS")
 APP_URL = env("APP_URL")
 
+# People log in with Google and in no other way: no passwords, no signup form,
+# no password reset (apps/accounts/google_only.py). SIGNUP_ALLOWED_EMAIL_DOMAINS
+# still says who may create an account. API keys, OAuth tokens and client
+# portal links work the same either way.
+GOOGLE_LOGIN_ONLY = env.bool("GOOGLE_LOGIN_ONLY", default=False)
+
 # Application definition
 
 DJANGO_APPS = [
@@ -38,6 +46,8 @@ DJANGO_APPS = [
 THIRD_PARTY_APPS = [
     "allauth",
     "allauth.account",
+    # allauth does not combine the two; the second factor is Google's then.
+    *([] if GOOGLE_LOGIN_ONLY else ["allauth.mfa"]),
     "allauth.socialaccount",
     "allauth.socialaccount.providers.google",
     "django_htmx",
@@ -84,6 +94,7 @@ INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "apps.common.media_host.MediaHostMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -92,6 +103,7 @@ MIDDLEWARE = [
     "allauth.account.middleware.AccountMiddleware",
     "apps.accounts.middleware.AuthRateLimitMiddleware",
     "apps.accounts.middleware.TosAcceptanceMiddleware",
+    "apps.accounts.google_only.GoogleOnlyMiddleware" if GOOGLE_LOGIN_ONLY else "apps.accounts.mfa.RequireMfaMiddleware",
     "django_htmx.middleware.HtmxMiddleware",
     "apps.members.middleware.RBACMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
@@ -118,6 +130,7 @@ TEMPLATES = [
                 "apps.onboarding.context_processors.onboarding_checklist",
                 "apps.intelligence.context_processors.intelligence_flag",
                 "apps.ads.context_processors.ads_flag",
+                "apps.accounts.context_processors.login_rules",
             ],
         },
     },
@@ -212,6 +225,7 @@ STORAGES = {
 
 # Media files
 STORAGE_BACKEND = env("STORAGE_BACKEND")
+MEDIA_HOST = ""
 if STORAGE_BACKEND.lower() == "s3":
     # Object storage hands out its own presigned URLs; this process never
     # serves MEDIA_ROOT, so the env var is deliberately ignored here.
@@ -249,6 +263,15 @@ else:
     MEDIA_ROOT = env("MEDIA_ROOT", default=str(BASE_DIR / "media"))
     MEDIA_URL = "/media/"
     SERVE_MEDIA = env.bool("SERVE_MEDIA", default=True)
+    # A host name of its own for uploads, for example "studio-media.example.org",
+    # answered by this same process (apps/common/media_host.py).
+    MEDIA_HOST = env("MEDIA_HOST", default="").strip().lower()
+    if MEDIA_HOST:
+        _app = urlparse(APP_URL)
+        if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)*", MEDIA_HOST) or _app.hostname == MEDIA_HOST:
+            raise ImproperlyConfigured("MEDIA_HOST must be a host name without scheme or path, other than APP_URL's.")
+        MEDIA_URL = f"{_app.scheme}://{MEDIA_HOST}{f':{_app.port}' if _app.port else ''}/media/"
+        ALLOWED_HOSTS = [*ALLOWED_HOSTS, MEDIA_HOST]
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -258,7 +281,10 @@ SITE_ID = 1
 # django-allauth
 ACCOUNT_LOGIN_METHODS = {"email"}
 ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*"]
-ACCOUNT_EMAIL_VERIFICATION = "none"
+# Whether an address has to be confirmed by mail before its first login:
+# "mandatory", "optional" or "none". config/settings/production.py defaults to
+# "mandatory", which needs working outgoing mail (EMAIL_*).
+ACCOUNT_EMAIL_VERIFICATION = env("ACCOUNT_EMAIL_VERIFICATION", default="none").strip().lower()
 ACCOUNT_EMAIL_SUBJECT_PREFIX = ""
 ACCOUNT_USER_MODEL_USERNAME_FIELD = None
 LOGIN_REDIRECT_URL = "/"
@@ -280,12 +306,26 @@ CUSTOM_SIGNUP_URL = env("CUSTOM_SIGNUP_URL", default="").strip()
 if CUSTOM_SIGNUP_URL and (
     not CUSTOM_SIGNUP_URL.startswith(("https://", "http://", "/")) or any(c.isspace() for c in CUSTOM_SIGNUP_URL)
 ):
-    from django.core.exceptions import ImproperlyConfigured
-
     raise ImproperlyConfigured(
         "CUSTOM_SIGNUP_URL must be an http(s):// URL or a path starting with /, "
         "without spaces (put .env comments on their own line)."
     )
+
+# Two-factor authentication with an authenticator app (apps/accounts/mfa.py).
+# Everyone can set it up for themselves; with MFA_REQUIRED nobody gets further
+# than the setup page without it. API keys, OAuth tokens and client portal
+# links work the same either way.
+MFA_REQUIRED = env.bool("MFA_REQUIRED", default=False)
+if MFA_REQUIRED and GOOGLE_LOGIN_ONLY:
+    raise ImproperlyConfigured(
+        "MFA_REQUIRED has no effect with GOOGLE_LOGIN_ONLY: require 2-Step Verification in Google."
+    )
+MFA_ADAPTER = "apps.accounts.mfa.MfaAdapter"
+MFA_SUPPORTED_TYPES = ["totp"]
+MFA_TOTP_ISSUER = "BrightBean Studio"
+MFA_TOTP_TOLERANCE = 1  # a phone clock may be 30 seconds off
+# Whether an address is confirmed is up to ACCOUNT_EMAIL_VERIFICATION, at login.
+MFA_ALLOW_UNVERIFIED_EMAIL = True
 
 AUTHENTICATION_BACKENDS = [
     "django.contrib.auth.backends.ModelBackend",
@@ -295,6 +335,13 @@ AUTHENTICATION_BACKENDS = [
 # Google OAuth for user login/signup (separate from PLATFORM_GOOGLE_* used for publishing)
 GOOGLE_AUTH_CLIENT_ID = env("GOOGLE_AUTH_CLIENT_ID", default="")
 GOOGLE_AUTH_CLIENT_SECRET = env("GOOGLE_AUTH_CLIENT_SECRET", default="")
+SOCIALACCOUNT_ONLY = GOOGLE_LOGIN_ONLY
+if GOOGLE_LOGIN_ONLY:
+    # At boot, so that the version before this one keeps running instead of
+    # nobody being able to log in.
+    if not (GOOGLE_AUTH_CLIENT_ID and GOOGLE_AUTH_CLIENT_SECRET):
+        raise ImproperlyConfigured("GOOGLE_LOGIN_ONLY needs GOOGLE_AUTH_CLIENT_ID and GOOGLE_AUTH_CLIENT_SECRET.")
+    ACCOUNT_EMAIL_VERIFICATION = "none"  # Google did it; see SocialAccountAdapter
 
 # Unsplash stock-photo search in the composer (optional; empty disables the feature)
 UNSPLASH_ACCESS_KEY = env("UNSPLASH_ACCESS_KEY", default="")
@@ -307,7 +354,6 @@ SOCIALACCOUNT_PROVIDERS = {
         },
         "SCOPE": ["profile", "email"],
         "AUTH_PARAMS": {"access_type": "online"},
-        "VERIFIED_EMAIL": True,
     },
 }
 
@@ -342,6 +388,7 @@ if EMAIL_BACKEND_TYPE == "smtp":
     EMAIL_HOST_USER = env("EMAIL_HOST_USER", default="")
     EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", default="")
     EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", default=True)
+    EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", default=15)
 else:
     EMAIL_INNER_BACKEND = "django.core.mail.backends.console.EmailBackend"
 
@@ -362,6 +409,8 @@ RESEND_WEBHOOK_SECRET = env("RESEND_WEBHOOK_SECRET", default="")
 INVITE_RESEND_COOLDOWN_SECONDS = env.int("INVITE_RESEND_COOLDOWN_SECONDS", default=300)
 INVITE_MAX_SENDS = env.int("INVITE_MAX_SENDS", default=3)
 INVITE_MAX_PER_ORG_PER_DAY = env.int("INVITE_MAX_PER_ORG_PER_DAY", default=25)
+# The same, while no owner of the organization has a confirmed address.
+INVITE_MAX_PER_UNVERIFIED_ORG_PER_DAY = env.int("INVITE_MAX_PER_UNVERIFIED_ORG_PER_DAY", default=3)
 
 # Tailwind
 TAILWIND_APP_NAME = "theme"
@@ -401,6 +450,13 @@ if STORAGE_BACKEND.lower() == "s3":
         _storage_origin = f"{_parsed.scheme}://{_parsed.hostname}"
         CSP_MEDIA_SRC = (*CSP_MEDIA_SRC, _storage_origin)  # type: ignore[assignment]
         CSP_IMG_SRC = (*CSP_IMG_SRC, _storage_origin)  # type: ignore[assignment]
+
+elif MEDIA_HOST:
+    _media_origin = MEDIA_URL.removesuffix("/media/")
+    CSP_IMG_SRC = (*CSP_IMG_SRC, _media_origin)  # type: ignore[assignment]
+    CSP_MEDIA_SRC = (*CSP_MEDIA_SRC, _media_origin)  # type: ignore[assignment]
+    # The image editor reads the picture itself, for its orientation.
+    CSP_CONNECT_SRC = (*CSP_CONNECT_SRC, _media_origin)  # type: ignore[assignment]
 
 # Media Library
 MEDIA_LIBRARY_MAX_IMAGE_SIZE = 20 * 1024 * 1024  # 20MB

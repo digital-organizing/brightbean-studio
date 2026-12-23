@@ -1,0 +1,21 @@
+{% extends "layouts/settings.html" %}
+{% block title %}Turn off two-factor authentication - Settings - Brightbean{% endblock %}
+{% block content %}
+<div class="max-w-md">
+    <h2 class="text-xl font-semibold mb-2" style="color: var(--text-primary);">Turn off two-factor authentication</h2>
+    {% if MFA_REQUIRED %}
+    <p class="text-sm" style="color: var(--text-secondary);">This Studio asks everyone to use an authenticator app, so it can't be turned off.</p>
+    {% else %}
+    <p class="text-sm mb-6" style="color: var(--text-secondary);">After that, your password or Google account alone is enough to log in.</p>
+    <form method="post" action="{% url 'mfa_deactivate_totp' %}">
+        {% csrf_token %}
+        {% for error in form.non_field_errors %}
+        <p class="mb-3 text-xs" style="color: var(--error-500);">{{ error }}</p>
+        {% endfor %}
+        <button type="submit" class="btn-danger-soft px-5 py-2 text-sm font-medium rounded-full cursor-pointer"
+                style="background: var(--error-soft, #FEE2E2); color: var(--error-500, #EF4444);">Turn off</button>
+        <a href="{% url 'mfa_index' %}" class="ml-3 text-sm hover:underline" style="color: var(--text-secondary);">Cancel</a>
+    </form>
+    {% endif %}
+</div>
+{% endblock %}

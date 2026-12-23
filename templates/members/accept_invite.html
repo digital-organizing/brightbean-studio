@@ -121,6 +121,11 @@
         </form>
         {% else %}
         <!-- Not logged in: signup or login -->
+        {% if GOOGLE_LOGIN_ONLY %}
+        <a href="/accounts/login/?next={{ accept_url }}" class="btn btn-primary">
+            Continue with Google as {{ invitation.email }}
+        </a>
+        {% else %}
         <a href="/accounts/signup/?next={{ accept_url }}" class="btn btn-primary">
             Sign Up to Join
         </a>
@@ -128,6 +133,7 @@
         <a href="/accounts/login/?next={{ accept_url }}" class="btn btn-secondary">
             Log In to Join
         </a>
+        {% endif %}
         {% endif %}
     </div>
 </body>
