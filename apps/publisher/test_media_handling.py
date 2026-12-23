@@ -15,6 +15,7 @@ from django.test import SimpleTestCase, TestCase, TransactionTestCase
 from django.utils import timezone
 
 from apps.composer.models import PlatformPost, Post
+from apps.media_library.models import MediaAsset
 from apps.organizations.models import Organization
 from apps.publisher.engine import PublishEngine, _SharedMediaCache
 from apps.publisher.models import PublishLog
@@ -398,3 +399,32 @@ class AsyncPublishHoldsThePublishingStatusTest(TransactionTestCase):
         log = PublishLog.objects.get(platform_post=self.pp)
         assert log.attempt_number == 4
         assert self.pp.retry_count == 0
+
+
+class ThumbnailComesFromTheOwnOrganizationTest(TestCase):
+    def test_thumbnail_is_looked_up_in_the_organization(self):
+        own, other = (Organization.objects.create(name=name) for name in ("Own", "Other"))
+
+        def uploads_thumbnail_of(organization):
+            asset = MediaAsset.objects.create(
+                organization=organization, file="media_library/t.jpg", filename="t.jpg", media_type="image"
+            )
+            engine, platform_post, provider = _dispatch_mocks(
+                "youtube",
+                needs_local_media=False,
+                attachments=[_attachment("a1", media_type="video", filename="v.mp4")],
+                supported=(PostType.VIDEO,),
+            )
+            platform_post.social_account.workspace.organization_id = own.id
+            platform_post.platform_extra = {"thumbnail_asset_id": str(asset.id)}
+            with (
+                patch("apps.publisher.engine.download_to_path"),
+                patch("apps.publisher.engine.get_provider", return_value=provider),
+                patch("apps.publisher.engine._resolve_publish_credentials", return_value={}),
+            ):
+                engine._dispatch_to_provider(platform_post)
+            _token, content = provider.publish_post.call_args.args
+            return "thumbnail_file" in content.extra
+
+        assert uploads_thumbnail_of(own)
+        assert not uploads_thumbnail_of(other)

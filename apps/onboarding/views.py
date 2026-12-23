@@ -24,6 +24,7 @@ from django.views.decorators.http import require_GET, require_POST
 from django_ratelimit.decorators import ratelimit
 
 from apps.common.mail import transactional
+from apps.common.validators import is_safe_url
 from apps.credentials.models import PlatformCredential
 from apps.members.decorators import require_permission
 from apps.members.models import WorkspaceMembership
@@ -644,6 +645,10 @@ def connection_mastodon_start(request, token):
     instance_url = _normalize_mastodon_instance_url(request.POST.get("instance_url", ""))
     if not instance_url:
         request.session["connection_link_error"] = "Instance URL is required."
+        return redirect("onboarding:connection_page", token=token)
+
+    if not is_safe_url(instance_url):
+        request.session["connection_link_error"] = f"Failed to register with {instance_url}. Check the URL."
         return redirect("onboarding:connection_page", token=token)
 
     org = link.workspace.organization

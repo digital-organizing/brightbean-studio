@@ -802,7 +802,9 @@ class PublishEngine:
                 from apps.media_library.models import MediaAsset
 
                 try:
-                    thumb_asset = MediaAsset.objects.get(id=thumb_asset_id)
+                    thumb_asset = MediaAsset.objects.get(
+                        id=thumb_asset_id, organization=account.workspace.organization_id
+                    )
                     if thumb_asset.file:
                         suffix = os.path.splitext(thumb_asset.filename)[1] or ".jpg"
                         tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)  # noqa: SIM115
@@ -817,7 +819,9 @@ class PublishEngine:
             cover_asset_id = extra.pop("cover_image_asset_id", None)
             if cover_asset_id:
                 try:
-                    cover_asset = MediaAsset.objects.get(id=cover_asset_id)
+                    cover_asset = MediaAsset.objects.get(
+                        id=cover_asset_id, organization=account.workspace.organization_id
+                    )
                     if cover_asset.file:
                         suffix = os.path.splitext(cover_asset.filename)[1] or ".jpg"
                         tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)  # noqa: SIM115

@@ -151,3 +151,15 @@ class TestConnectionLinkPageTokens:
         error = client.session["connection_link_error"]
         assert "Page Two" in error
         assert "Page One" not in error
+
+
+@pytest.mark.django_db
+def test_a_mastodon_instance_has_to_be_a_public_address(client, connection_link):
+    with patch("providers.mastodon.MastodonProvider.register_app") as register_app:
+        client.post(
+            reverse("onboarding:connection_mastodon", args=[connection_link.token]),
+            {"instance_url": "http://127.0.0.1:8000"},
+        )
+
+    register_app.assert_not_called()
+    assert "Failed to register" in client.session["connection_link_error"]
